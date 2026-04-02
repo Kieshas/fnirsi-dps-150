@@ -1,617 +1,312 @@
-import { sprintf } from 'https://cdn.jsdelivr.net/npm/sprintf-js@1.1.3/+esm'
+import { sprintf } from 'https://cdn.jsdelivr.net/npm/sprintf-js@1.1.3/+esm';
 import * as Comlink from "https://cdn.jsdelivr.net/npm/comlink@4.4.2/dist/esm/comlink.min.mjs";
 
 import { sleep, functionWithTimeout } from "./utils.js";
 import {
-	DPS150,
-	VOLTAGE_SET,
-	CURRENT_SET,
-
-	GROUP1_VOLTAGE_SET,
-	GROUP1_CURRENT_SET,
-	GROUP2_VOLTAGE_SET,
-	GROUP2_CURRENT_SET,
-	GROUP3_VOLTAGE_SET,
-	GROUP3_CURRENT_SET,
-	GROUP4_VOLTAGE_SET,
-	GROUP4_CURRENT_SET,
-	GROUP5_VOLTAGE_SET,
-	GROUP5_CURRENT_SET,
-	GROUP6_VOLTAGE_SET,
-	GROUP6_CURRENT_SET,
-
-	BRIGHTNESS,
-	VOLUME,
-
-	OVP,
-	OCP,
-	OTP,
-	LVP,
-	OPP,
+	VOLTAGE_SET, CURRENT_SET, GROUP1_VOLTAGE_SET, GROUP1_CURRENT_SET,
+	GROUP2_VOLTAGE_SET, GROUP2_CURRENT_SET, GROUP3_VOLTAGE_SET, GROUP3_CURRENT_SET,
+	GROUP4_VOLTAGE_SET, GROUP4_CURRENT_SET, GROUP5_VOLTAGE_SET, GROUP5_CURRENT_SET,
+	GROUP6_VOLTAGE_SET, GROUP6_CURRENT_SET, BRIGHTNESS, VOLUME, OVP, OCP, OTP, LVP, OPP,
 } from "./dps-150.js";
 
-const Backend = Comlink.wrap(new Worker("worker.js", { type : "module" }));
-
+function makeBackend() {
+	const Backend = Comlink.wrap(new Worker("worker.js", { type: "module" }));
+	return new Backend();
+}
 
 Vue.createApp({
 	data() {
 		return {
 			port: null,
+			connecting: false,
+			connectError: '',
+			showOverlay: true,
 
 			device: {
-				inputVoltage: 0,
-				setVoltage: 0,
-				setCurrent: 0,
-				outputVoltage: 0,
-				outputCurrent: 0,
-				outputPower: 0,
-				temperature: 0,
-
-				group1setVoltage: 0,
-				group1setCurrent: 0,
-				group2setVoltage: 0,
-				group2setCurrent: 0,
-				group3setVoltage: 0,
-				group3setCurrent: 0,
-				group4setVoltage: 0,
-				group4setCurrent: 0,
-				group5setVoltage: 0,
-				group5setCurrent: 0,
-				group6setVoltage: 0,
-				group6setCurrent: 0,
-
-				overVoltageProtection: 0,
-				overCurrentProtection: 0,
-				overPowerProtection: 0,
-				overTemperatureProtection: 0,
-				lowVoltageProtection: 0,
-
-				brightness: 0,
-				volume: 0,
-				meteringClosed: false,
-
-				outputCapacity: 0,
-				outputEnergy: 0,
-
-				outputClosed: false,
-				protectionState: "",
-				mode: "CV",
-
-				upperLimitVoltage: 0,
-				upperLimitCurrent: 0,
-
-				modelName: "",
-				firmwareVersion: "",
-				hardwareVersion: "",
+				inputVoltage: 0, setVoltage: 0, setCurrent: 0, outputVoltage: 0,
+				outputCurrent: 0, outputPower: 0, temperature: 0,
+				group1setVoltage: 0, group1setCurrent: 0, group2setVoltage: 0, group2setCurrent: 0,
+				group3setVoltage: 0, group3setCurrent: 0, group4setVoltage: 0, group4setCurrent: 0,
+				group5setVoltage: 0, group5setCurrent: 0, group6setVoltage: 0, group6setCurrent: 0,
+				overVoltageProtection: 0, overCurrentProtection: 0, overPowerProtection: 0,
+				overTemperatureProtection: 0, lowVoltageProtection: 0, brightness: 0, volume: 0,
+				meteringClosed: false, outputCapacity: 0, outputEnergy: 0, outputClosed: false,
+				protectionState: "", mode: "CV", upperLimitVoltage: 0, upperLimitCurrent: 0,
+				modelName: "", firmwareVersion: "", hardwareVersion: "",
 			},
 
-			history: [
-				{
-					time: new Date(),
-					v: 0,
-					i: 0,
-					p: 0,
-				}
-			],
-			historyTableHeaders: [
-				{
-					title: 'Time',
-					align: 'start',
-					sortable: true,
-					key: 'time',
-				},
-				{
-					title: 'Voltage',
-					key: 'v',
-					sortable: false,
-					align: 'end',
-				},
-				{
-					title: 'Current',
-					key: 'i',
-					sortable: false,
-					align: 'end',
-				},
-				{
-					title: 'Power',
-					key: 'p',
-					sortable: false,
-					align: 'end',
-				},
-			],
+			history: [],
+			tableHistory: [],
 
-			groupsInput: {
-				1: {
-					setVoltage: null,
-					setCurrent: null,
-				},
-				2: {
-					setVoltage: null,
-					setCurrent: null,
-				},
-				3: {
-					setVoltage: null,
-					setCurrent: null,
-				},
-				4: {
-					setVoltage: null,
-					setCurrent: null,
-				},
-				5: {
-					setVoltage: null,
-					setCurrent: null,
-				},
-				6: {
-					setVoltage: null,
-					setCurrent: null,
-				}
-			},
+			groupsInput: Object.fromEntries([1, 2, 3, 4, 5, 6].map(i => [i, { setVoltage: null, setCurrent: null }])),
 
-			graphOptions: {
-				voltage: true,
-				current: true,
-				power: true,
-				duration: 30,
-			},
+			graphOptions: { voltage: true, current: true, power: true, duration: 30 },
 
 			showNumberInput: false,
-			numberInput: {
-				result: "",
-				title: "",
-				description: "",
-				descriptionHtml: "",
-				unit: "",
-				units: [],
-				input: "",
-			},
+			numberInput: { result: null, title: '', description: '', unit: '', units: [], input: '', prev: '' },
+			_numberInputResolve: null,
 
-			tab: null,
+			tab: 'memory',
+			showExamples: false,
 
-			connectOverlay: true,
-
-			program: "",
+			program: '',
 			programRunning: false,
 			programRemaining: 0,
 			programExamples: [
 				{
 					name: "Sweep Voltage",
-					code: `
-						const START = 1;
-						const END   = 10;
-						const STEP  = 0.1;
-						V(START)
-						ON()
-						SLEEP(1000)
-						while (V() + STEP < END) {
-						  V(V() + STEP)
-						  SLEEP(100)
-						}
-						SLEEP(1000)
-						OFF()
-					` 
+					code: "const START = 1;\nconst END = 10;\nconst STEP = 0.1;\nV(START)\nON()\nSLEEP(1000)\nwhile (V() + STEP < END) {\n  V(V() + STEP)\n  SLEEP(100)\n}\nSLEEP(1000)\nOFF()"
 				},
 				{
 					name: "Sweep Current",
-					code: `
-						const START = 0.1;
-						const END   = 1;
-						const STEP  = 0.01;
-						I(START)
-						ON()
-						SLEEP(1000)
-						while (I() + STEP < END) {
-						  I(I() + STEP)
-						  SLEEP(100)
-						}
-						SLEEP(1000)
-						OFF()
-					` 
+					code: "const START = 0.1;\nconst END = 1;\nconst STEP = 0.01;\nI(START)\nON()\nSLEEP(1000)\nwhile (I() + STEP < END) {\n  I(I() + STEP)\n  SLEEP(100)\n}\nSLEEP(1000)\nOFF()"
 				},
 				{
 					name: "Sine Wave",
-					code: `
-						const CENTER = 10;
-						const RIPPLE = 2;
-						V(CENTER)
-						ON()
-						SLEEP(1000)
-						times(1000, (i) => {
-						  V(Math.sin(i / 20) * RIPPLE + CENTER)
-						  SLEEP(50)
-						})
-						OFF()
-					` 
-				}
-			]
-		}
+					code: "const CENTER = 10;\nconst RIPPLE = 2;\nV(CENTER)\nON()\nSLEEP(1000)\ntimes(1000, (i) => {\n  V(Math.sin(i / 20) * RIPPLE + CENTER)\n  SLEEP(50)\n})\nOFF()"
+				},
+				{
+					name: "Battery Charge Sim",
+					code: "// Simulate CC-CV charging\nconst CV = 4.2;\nconst CC = 1.0;\nconst CUTOFF = 0.05;\nV(CV)\nI(CC)\nON()\nSLEEP(1000)\n// Run until current drops to cutoff\ntimes(3600, () => {\n  SLEEP(1000)\n})\nOFF()"
+				},
+			],
+
+			notif: { show: false, msg: '', type: 'ok' },
+
+			lastGraphUpdate: 0,
+		};
 	},
 
 	computed: {
-		groups: function () {
-			return [1, 2, 3, 4, 5, 6].map((i) => {
-				return {
-					n: i,
-					setVoltage: this.device[`group${i}setVoltage`],
-					setCurrent: this.device[`group${i}setCurrent`],
-				};
-			});
-		}
+		groups() {
+			return [1, 2, 3, 4, 5, 6].map(i => ({
+				n: i,
+				setVoltage: this.device[`group${i}setVoltage`],
+				setCurrent: this.device[`group${i}setCurrent`],
+			}));
+		},
+		tempClass() {
+			if (this.device.temperature > 60) return 'err';
+			if (this.device.temperature > 45) return 'warn';
+			return '';
+		},
+		inputClass() {
+			if (this.device.protectionState === 'LVP') return 'err';
+			if (this.device.inputVoltage > 0) return 'ok';
+			return '';
+		},
 	},
 
 	watch: {
-		history: function () {
-			this.updateGraph();
-		},
-
-		port: function () {
-			if (!this.port) {
-				this.connectOverlay = true;
-			} else {
-				this.connectOverlay = false;
-			}
-		},
-
 		graphOptions: {
-			handler: function () {
-				this.updateGraph();
-			},
+			handler() { this.updateGraph(); },
 			deep: true,
 		},
 	},
 
 	mounted() {
-		console.log("mounted");
-		this.init();
-		console.log('numberInput');
-		console.log(this.numberInput);
-//		this.openNumberInput({
-//			title: "Input Voltage",
-//			description: "Input Voltage",
-//			units: ["", "", "mV", "V"],
-//			input: "",
-//			unit: "V",
-//		});
-
-
-		this.programExamples.forEach((example) => {
-			example.code = example.code.trim().replace(/\t+/g, '');
-		});
 		this.program = this.programExamples[0].code;
-
 		this.updateGraph();
+		this.init();
 
-		/*
-		window.addEventListener("beforeunload", (event) => {
-			event.preventDefault();
-			event.returnValue = "";
+		window.addEventListener('keydown', e => {
+			if (this.showNumberInput) this.numpadChar(e.key === 'Backspace' ? '⌫' : e.key === 'Enter' ? this.numberInput.units[3] || this.numberInput.units[2] || this.numberInput.units[1] || this.numberInput.units[0] || '' : e.key);
 		});
-		*/
 	},
 
-	methods :{
-		init: async function () {
-			console.log(navigator.serial);
+	methods: {
+		// ─── INIT & CONNECTION ──────────────────────────────────────────────
+		async init() {
 			if (!navigator.serial) {
+				this.connectError = 'Web Serial API not supported in this browser. Use Chrome/Edge.';
 				return;
 			}
-			this.dps = await new Backend();
-			const ports = await navigator.serial.getPorts();
-			if (ports.length) {
-				this.start(ports[0]);
+			// Try auto-connecting to a previously-authorized port
+			try {
+				const ports = await navigator.serial.getPorts();
+				if (ports.length > 0) {
+					await this.startConnection(ports[0]);
+				}
+			} catch (e) {
+				console.warn('Auto-connect failed:', e);
 			}
 		},
 
-		connect: async function () {
-			console.log('connect');
-			// vid:0x2e3c pid: 0x5740
-			this.start(await navigator.serial.requestPort());
-		},
-
-		disconnect: async function () {
-			if (this.port) {
-				await this.dps.stopSerialPort();
-				this.port = null;
-				console.log('forgot');
+		async connect() {
+			if (this.connecting) return;
+			this.connectError = '';
+			try {
+				const port = await navigator.serial.requestPort();
+				await this.startConnection(port);
+			} catch (e) {
+				if (e.name !== 'NotAllowedError') {
+					this.connectError = e.message || String(e);
+				}
 			}
 		},
 
-		start: async function (port) {
-			if (!port) return;
-			console.log(port, port.getInfo());
+		async startConnection(port) {
+			if (this.connecting) return;
+			this.connecting = true;
+			this.connectError = '';
+
+			// Always create a fresh backend instance to avoid stale worker state
+			try {
+				this.dps = await makeBackend();
+			} catch (e) {
+				this.connecting = false;
+				this.connectError = 'Failed to initialize worker: ' + e;
+				return;
+			}
 
 			const portInfo = port.getInfo();
-
-			this.port = port;
-			await this.dps.startSerialPort({
-				usbVendorId: portInfo.usbVendorId,
-				usbProductId: portInfo.usbProductId,
-			}, Comlink.proxy((data) => {
-				if (!data) {
-					// disconnected
-					this.port = null;
-					return;
-				}
-				Object.assign(this.device, data);
-				if (typeof data.outputVoltage === 'number') {
-					if (this.history.length >= 2 &&
-						data.outputVoltage === 0 &&
-						data.outputCurrent === 0 &&
-						data.outputPower   === 0 &&
-						this.history[0].v  === 0 &&
-						this.history[0].i  === 0 &&
-						this.history[0].p  === 0 &&
-						this.history[1].v  === 0 &&
-						this.history[1].i  === 0 &&
-						this.history[1].p  === 0
-					) {
-						this.history[0].time = new Date();
-						return;
-					}
-					this.history.unshift({
-						time: new Date(),
-						v: data.outputVoltage,
-						i: data.outputCurrent,
-						p: data.outputPower,
-					});
-					this.history = this.history.slice(0, 10000);
-				}
-			}));
-
-			window.APP = this;
-		},
-
-		debug: async function () {
-			await this.dps.getAll();
-			for (let i = 0; i < 200; i++) {
-				const v = (Math.sin(i / 10) + 1) * 3 + 10;
-				console.log(v);
-				await __DPS.setFloatValue(193, v);
+			try {
+				await this.dps.startSerialPort(
+					{ usbVendorId: portInfo.usbVendorId, usbProductId: portInfo.usbProductId },
+					Comlink.proxy((data) => this.onDeviceData(data))
+				);
+				this.port = Vue.markRaw(port);
+				this.showOverlay = false;
+				this.notify('Connected', 'ok');
+			} catch (e) {
+				console.error('startSerialPort error:', e);
+				this.connectError = typeof e === 'string' ? e : (e.message || 'Connection failed');
+				this.port = null;
+				this.showOverlay = true;
+				// Terminate the broken worker
+				try { this.dps = null; } catch (_) {}
+			} finally {
+				this.connecting = false;
 			}
 		},
 
-		enable: async function () {
-			await this.dps.enable();
+		async disconnect() {
+			if (!this.port) return;
+			try {
+				await this.dps.stopSerialPort();
+			} catch (e) {
+				console.error('stopSerialPort error:', e);
+			}
+			this.port = null;
+			this.dps = null;
+			this.showOverlay = true;
+			this.notify('Disconnected', 'err');
 		},
 
-		disable: async function () {
-			await this.dps.disable();
+		onDeviceData(data) {
+			// null signals device disconnected
+			if (!data) {
+				this.port = null;
+				this.dps = null;
+				this.showOverlay = true;
+				this.notify('Device disconnected', 'err');
+				return;
+			}
+
+			Object.assign(this.device, data);
+
+			if (typeof data.outputVoltage === 'number') {
+				// Collapse consecutive all-zero entries to save memory
+				if (
+					this.history.length >= 2 &&
+					data.outputVoltage === 0 && data.outputCurrent === 0 && data.outputPower === 0 &&
+					this.history[0].v === 0 && this.history[0].i === 0 && this.history[0].p === 0 &&
+					this.history[1].v === 0 && this.history[1].i === 0 && this.history[1].p === 0
+				) {
+					this.history[0].time = new Date();
+				} else {
+					this.history.unshift({ time: new Date(), v: data.outputVoltage, i: data.outputCurrent, p: data.outputPower });
+				}
+				// Cap history to 10000 but only trim every 100 entries for perf
+				if (this.history.length > 10100) this.history.length = 10000;
+
+				const now = performance.now();
+				if (now - this.lastGraphUpdate > 250) {
+					this.updateGraph();
+					this.tableHistory = this.history.slice(0, 200);
+					this.lastGraphUpdate = now;
+				}
+			}
 		},
 
-		startMetering: async function () {
+		// ─── OUTPUT CONTROL ─────────────────────────────────────────────────
+		async toggleOutput() {
+			if (this.device.outputClosed) await this.dps.disable();
+			else await this.dps.enable();
+		},
+
+		async startMetering() { await this.dps.startMetering(); await this.dps.getAll(); },
+		async stopMetering() { await this.dps.stopMetering(); await this.dps.getAll(); },
+		async resetMetering() {
+			// Stop + start resets the counters on the device
+			await this.dps.stopMetering();
+			await sleep(100);
 			await this.dps.startMetering();
 			await this.dps.getAll();
 		},
 
-		stopMetering: async function () {
-			await this.dps.stopMetering();
-			await this.dps.getAll();
-		},
-
-		changeVoltage: async function () {
+		// ─── VOLTAGE / CURRENT CHANGE ────────────────────────────────────────
+		async changeVoltage() {
+			if (!this.port) return;
 			const voltage = await this.openNumberInput({
-				title: "Input Voltage",
-				description: `Input Voltage (max ${this.formatNumber(this.device.upperLimitVoltage)}V)`,
-				units: ["", "", "mV", "V"],
+				title: "Set Voltage",
+				description: `Range: 0 – ${this.fmtV(this.device.upperLimitVoltage)}V`,
+				units: ['mV', 'V'],
 				input: this.device.setVoltage,
 				unit: "V",
 			});
-			if (voltage) {
-				await this.dps.setFloatValue(VOLTAGE_SET, voltage);
+			if (voltage !== null) {
+				const clamped = Math.max(0, Math.min(voltage, this.device.upperLimitVoltage));
+				await this.dps.setFloatValue(VOLTAGE_SET, clamped);
 				await this.dps.getAll();
 			}
 		},
 
-		changeCurrent: async function () {
+		async changeCurrent() {
+			if (!this.port) return;
 			const current = await this.openNumberInput({
-				title: "Input Current",
-				description: `Input Current (max ${this.formatNumber(this.device.upperLimitCurrent)}A)`,
-				units: ["", "", "mA", "A"],
+				title: "Set Current",
+				description: `Range: 0 – ${this.fmtA(this.device.upperLimitCurrent)}A`,
+				units: ['mA', 'A'],
 				input: this.device.setCurrent,
 				unit: "A",
 			});
-			if (current) {
-				await this.dps.setFloatValue(CURRENT_SET, current);
+			if (current !== null) {
+				const clamped = Math.max(0, Math.min(current, this.device.upperLimitCurrent));
+				await this.dps.setFloatValue(CURRENT_SET, clamped);
 				await this.dps.getAll();
 			}
 		},
 
-		changeOVP: async function () {
-			const voltage = await this.openNumberInput({
-				title: "Over Voltage Protection",
-				description: ``,
-				units: ["", "", "mV", "V"],
-				input: this.device.overVoltageProtection,
-				unit: "V",
-			});
-			if (voltage) {
-				await this.dps.setFloatValue(OVP, voltage);
-				await this.dps.getAll();
-			}
+		// ─── PROTECTIONS ────────────────────────────────────────────────────
+		async changeOVP() {
+			const v = await this.openNumberInput({ title: "Over Voltage Protection", units: ['mV', 'V'], input: this.device.overVoltageProtection, unit: "V" });
+			if (v !== null) { await this.dps.setFloatValue(OVP, v); await this.dps.getAll(); }
+		},
+		async changeOCP() {
+			const v = await this.openNumberInput({ title: "Over Current Protection", units: ['mA', 'A'], input: this.device.overCurrentProtection, unit: "A" });
+			if (v !== null) { await this.dps.setFloatValue(OCP, v); await this.dps.getAll(); }
+		},
+		async changeOPP() {
+			const v = await this.openNumberInput({ title: "Over Power Protection", units: ['mW', 'W'], input: this.device.overPowerProtection, unit: "W" });
+			if (v !== null) { await this.dps.setFloatValue(OPP, v); await this.dps.getAll(); }
+		},
+		async changeOTP() {
+			const v = await this.openNumberInput({ title: "Over Temperature Protection", units: ['', '°C'], input: this.device.overTemperatureProtection, unit: "°C" });
+			if (v !== null) { await this.dps.setFloatValue(OTP, v); await this.dps.getAll(); }
+		},
+		async changeLVP() {
+			const v = await this.openNumberInput({ title: "Low Voltage Protection", units: ['mV', 'V'], input: this.device.lowVoltageProtection, unit: "V" });
+			if (v !== null) { await this.dps.setFloatValue(LVP, v); await this.dps.getAll(); }
 		},
 
-		changeOCP: async function () {
-			const current = await this.openNumberInput({
-				title: "Over Current Protection",
-				description: ``,
-				units: ["", "", "mA", "A"],
-				input: this.device.overCurrentProtection,
-				unit: "A",
-			});
-			if (current) {
-				await this.dps.setFloatValue(OCP, current);
-				await this.dps.getAll();
-			}
-		},
-
-		changeOPP: async function () {
-			const power = await this.openNumberInput({
-				title: "Over Power Protection",
-				description: ``,
-				units: ["", "", "", "W"],
-				input: this.device.overPowerProtection,
-				unit: "W",
-			});
-			if (power) {
-				await this.dps.setFloatValue(OPP, power);
-				await this.dps.getAll();
-			}
-		},
-
-		changeOTP: async function () {
-			const power = await this.openNumberInput({
-				title: "Over Temperature Protection",
-				description: ``,
-				units: ["", "", "", "℃"],
-				input: this.device.overTemperatureProtection,
-				unit: "℃",
-			});
-			if (power) {
-				await this.dps.setFloatValue(OTP, power);
-				await this.dps.getAll();
-			}
-		},
-
-		changeLVP: async function () {
-			const voltage = await this.openNumberInput({
-				title: "Low Voltage Protection",
-				description: ``,
-				units: ["", "", "mV", "V"],
-				input: this.device.lowVoltageProtection,
-				unit: "V",
-			});
-			if (voltage) {
-				await this.dps.setFloatValue(LVP, voltage);
-				await this.dps.getAll();
-			}
-		},
-
-		formatNumber: function (n) {
-			if (n < 10) {
-				return sprintf("%05.3f", n);
-			} else {
-				return sprintf("%05.2f", n);
-			}
-		},
-
-		formatNumberForInput: function (number, sep) {
-			if (!sep) sep = ',';
-			if (typeof number === 'number') {
-				number = number.toFixed(3);
-			}
-			return number.replace(/\B(?=(\d{3})+(?!\d))/g, sep);
-		},
-
-		formatDateTime: function (date) {
-			return date.toISOString();
-		},
-
-		formatProtectionState: function (state) {
-			return {
-				"": "Normal",
-				"OVP": "Over Voltage Protection",
-				"OCP": "Over Current Protection",
-				"OPP": "Over Power Protection",
-				"OTP": "Over Temperature Protection",
-				"LVP": "Low Voltage Protection",
-				"REP": "Reverse Connection Protection",
-			}[state];
-		},
-
-		openNumberInput: async function (opts) {
-			this.numberInput.result = '';
-			this.numberInput.title = opts.title || '';
-			this.numberInput.description = opts.description || '';
-			this.numberInput.descriptionHtml = opts.descriptionHtml || '';
-			this.numberInput.prev  = opts.input || '';
-			this.numberInput.unit = opts.unit || '';
-			this.numberInput.units = opts.units || '';
-			this.numberInput.input = '';
-			this.showNumberInput = true;
-
-			console.log('openNumberInput', opts);
-
-			const keyDown = (e) => {
-				console.log(e.key);
-				this.numberInputChar(e.key);
-			};
-
-			window.addEventListener('keydown', keyDown);
-
-			return await new Promise( (resolve, reject) => {
-				const cancel = this.$watch('showNumberInput', () => {
-					cancel();
-					window.removeEventListener('keydown', keyDown);
-					console.log('resolve', this.numberInput.result);
-					resolve(this.numberInput.result);
-				});
-			});
-		},
-
-		numberInputButton: function (e) {
-			const char = e.target.textContent.replace(/\s+/g, '');
-			this.numberInputChar(char);
-		},
-
-		numberInputChar: function (char) {
-			const UNITS = {
-				'G': 1e9,
-				'M': 1e6,
-				'k': 1e3,
-				'x1' : 1,
-				'm' : 1e-3,
-				'\u00b5' : 1e-6,
-				'n' : 1e-9,
-				'p' : 1e-12,
-
-				'mV' : 1e-3,
-				'V' : 1,
-				'mA': 1e-3,
-				'A': 1,
-				'mW': 1e-3,
-				'W': 1,
-
-				'℃': 1,
-			};
-
-			console.log(JSON.stringify(char));
-			if (/^[0-9]$/.test(char)) {
-				this.numberInput.input += char;
-			} else
-			if (char === '.') {
-				if (!this.numberInput.input.includes('.')) {
-					this.numberInput.input += char;
-				}
-			} else
-			if (char === '\u232B') {
-				if (this.numberInput.input.length) {
-					this.numberInput.input = this.numberInput.input.slice(0, -1);
-				} else {
-					this.showNumberInput = false;
-				}
-			} else
-			if (char === '-') {
-				if (this.numberInput.input[0] === '-') {
-					this.numberInput.input = this.numberInput.input.slice(1);
-				} else {
-					this.numberInput.input = '-' + this.numberInput.input;
-				}
-			} else
-			if (UNITS[char]) {
-				const base = parseFloat(this.numberInput.input);
-				this.numberInput.result = base * UNITS[char];
-				this.showNumberInput = false;
-			}
-			console.log(this.numberInput.input, parseFloat(this.numberInput.input));
-		},
-
-		setGroup: async function (group) {
-			console.log('set group', group);
-			const groupNumber = group.n;
-			const setVoltage = this.groupsInput[group.n].setVoltage || group.setVoltage;
-			const setCurrent = this.groupsInput[group.n].setCurrent || group.setCurrent;
-
-			const cmdVoltage = GROUP1_VOLTAGE_SET + (groupNumber - 1) * 2;
-			const cmdCurrent = GROUP1_CURRENT_SET + (groupNumber - 1) * 2;
+		// ─── MEMORY GROUPS ───────────────────────────────────────────────────
+		async setGroup(group) {
+			if (!this.port) return;
+			const setVoltage = this.groupsInput[group.n].setVoltage ?? group.setVoltage;
+			const setCurrent = this.groupsInput[group.n].setCurrent ?? group.setCurrent;
+			const cmdVoltage = GROUP1_VOLTAGE_SET + (group.n - 1) * 2;
+			const cmdCurrent = GROUP1_CURRENT_SET + (group.n - 1) * 2;
 
 			await this.dps.setFloatValue(VOLTAGE_SET, setVoltage);
 			await this.dps.setFloatValue(CURRENT_SET, setCurrent);
@@ -620,334 +315,238 @@ Vue.createApp({
 			await this.dps.getAll();
 
 			this.groupsInput[group.n].setVoltage = null;
-			this.groupsInput[group.n].setCurrent = null
+			this.groupsInput[group.n].setCurrent = null;
+			this.notify(`M${group.n} applied: ${this.fmtV(setVoltage)}V ${this.fmtA(setCurrent)}A`, 'ok');
 		},
 
-		editGroupVoltage: async function (group) {
-			const voltage = await this.openNumberInput({
-				title: `Edit Group ${group.n} Voltage`,
-				description: ``,
-				units: ["", "", "mV", "V"],
-				input: group.setVoltage,
-				unit: "V",
-			});
-			if (voltage) {
-				this.groupsInput[group.n].setVoltage = voltage;
-			}
+		async editGroupVoltage(group) {
+			const v = await this.openNumberInput({ title: `M${group.n} Voltage`, units: ['mV', 'V'], input: group.setVoltage, unit: "V" });
+			if (v !== null) this.groupsInput[group.n].setVoltage = v;
 		},
 
-		editGroupCurrent: async function (group) {
-			const current = await this.openNumberInput({
-				title: `Edit Group ${group.n} Current`,
-				description: ``,
-				units: ["", "", "mA", "A"],
-				input: group.setCurrent,
-				unit: "A",
-			});
-			if (current) {
-				this.groupsInput[group.n].setCurrent = current;
-			}
+		async editGroupCurrent(group) {
+			const v = await this.openNumberInput({ title: `M${group.n} Current`, units: ['mA', 'A'], input: group.setCurrent, unit: "A" });
+			if (v !== null) this.groupsInput[group.n].setCurrent = v;
 		},
 
-		groupChanged: function (group, type) {
+		groupChanged(group, type) {
 			const input = this.groupsInput[group.n];
-			if (!type || type === 'V') {
-				if (input.setVoltage !== null && input.setVoltage !== group.setVoltage) {
-					return true;
-				}
-			}
-			if (!type || type === 'I') {
-				if (input.setCurrent !== null && input.setCurrent !== group.setCurrent) {
-					return true;
-				}
-			}
+			if ((!type || type === 'V') && input.setVoltage !== null && input.setVoltage !== group.setVoltage) return true;
+			if ((!type || type === 'I') && input.setCurrent !== null && input.setCurrent !== group.setCurrent) return true;
+			return false;
 		},
 
-		editBrightness: async function () {
-			const brightness = await this.openNumberInput({
-				title: "Brightness",
-				description: `Max 10`,
-				units: ["", "", "", "x1"],
-				input: this.device.brightness,
-				unit: "/10",
-			});
-			if (brightness) {
-				await this.dps.setByteValue(BRIGHTNESS, brightness);
-				await this.dps.getAll();
-			}
+		// ─── SETTINGS ────────────────────────────────────────────────────────
+		async editBrightness() {
+			const v = await this.openNumberInput({ title: "Display Brightness", description: "Range: 0–10", units: ['', 'x1'], input: this.device.brightness, unit: "/10" });
+			if (v !== null) { await this.dps.setByteValue(BRIGHTNESS, Math.max(0, Math.min(10, Math.round(v)))); await this.dps.getAll(); }
+		},
+		async editVolume() {
+			const v = await this.openNumberInput({ title: "Volume", description: "Range: 0–10", units: ['', 'x1'], input: this.device.volume, unit: "/10" });
+			if (v !== null) { await this.dps.setByteValue(VOLUME, Math.max(0, Math.min(10, Math.round(v)))); await this.dps.getAll(); }
 		},
 
-
-		editVolume: async function () {
-			const volume = await this.openNumberInput({
-				title: "Volume",
-				description: `Max 10`,
-				units: ["", "", "", "x1"],
-				input: this.device.volume,
-				unit: "/10",
-			});
-			if (volume) {
-				await this.dps.setByteValue(VOLUME, volume);
-				await this.dps.getAll();
-			}
+		// ─── NUMBER INPUT ────────────────────────────────────────────────────
+		openNumberInput(opts) {
+			this.numberInput = {
+				result: null,
+				title: opts.title || '',
+				description: opts.description || '',
+				unit: opts.unit || '',
+				units: (opts.units || []).filter(Boolean),  // remove empty strings
+				input: '',
+				prev: typeof opts.input === 'number' ? opts.input.toFixed(3) : (opts.input || '0'),
+			};
+			this.showNumberInput = true;
+			return new Promise(resolve => { this._numberInputResolve = resolve; });
 		},
 
-		updateGraph: function () {
-			const voltage = { 
-				mode: "lines+markers",
-				x: [],
-				y: [],
-				name: "Voltage",
-				line: {
-					width: 3,
-					color: '#38a410',
-					shape: 'linear',
-				},
-				hovertemplate: '%{y:.3f}V',
-			};
-			const current = {
-				mode: "lines+markers",
-				x: [],
-				y: [],
-				name: "Current",
-				yaxis: "y2",
-				line: {
-					width: 3,
-					color: '#e84944',
-					shape: 'linear',
-				},
-				hovertemplate: '%{y:.3f}A',
-			};
-			const power = {
-				mode: "lines+markers",
-				x: [],
-				y: [],
-				name: "Power",
-				yaxis: "y3",
-				line: {
-					width: 3,
-					color: '#0097d2',
-					shape: 'linear',
-				},
-				hovertemplate: '%{y:.3f}W',
-			};
-
-
-			for (let i = 0; i < this.history.length; i++) {
-				const h = this.history[i];
-				voltage.x.push(h.time);
-				voltage.y.push(h.v);
-				current.x.push(h.time);
-				current.y.push(h.i);
-				power.x.push(h.time);
-				power.y.push(h.p);
-				if (i > 60) break;
-			}
-
-			const data = [];
-			if (this.graphOptions.voltage) {
-				data.push(voltage);
-			}
-			if (this.graphOptions.current) {
-				data.push(current);
-			}
-			if (this.graphOptions.power) {
-				data.push(power);
-			}
-
-			const layout = {
-				title: {text: ''},
-				showlegend: false,
-				margin: {
-					t: 0,
-					b: 50,
-					l: 0,
-					r: 0,
-				},
-				xaxis: {
-					/*
-					title: {
-						text: "time",
-					},
-					*/
-					domain: [0.1, 0.9],
-					// autorange: true,
-					type: 'date',
-					range: [new Date() - 1000 * this.graphOptions.duration, new Date()],
-					tickformat: '%M:%S\n %H'
-					/*
-					rangeselector: {
-						buttons: [
-							{
-								count: 1,
-								label: '1m',
-								step: 'minute',
-								stepmode: 'backward'
-							},
-							{
-								count: 3,
-								label: '3m',
-								step: 'minute',
-								stepmode: 'backward'
-							},
-							{
-								count: 5,
-								label: '5m',
-								step: 'minute',
-								stepmode: 'backward'
-							},
-							{
-								count: 10,
-								label: '10m',
-								step: 'minute',
-								stepmode: 'backward'
-							},
-							{
-								step: 'all'
-							}
-						]
-					}
-					*/
-				},
-				yaxis: {
-					title: {
-						text: "V",
-						font: {color: '#38a410'}
-					},
-					tickfont: {color: '#38a410'},
-					minallowed: 0,
-					rangemode: "tozero",
-					autorange: "max",
-				},
-				yaxis2: {
-					title: {
-						text: "I",
-						font: {color: '#e84944'}
-					},
-					tickfont: {color: '#e84944'},
-					anchor: 'free',
-					overlaying: 'y',
-					side: 'left',
-					position: 0.05,
-					minallowed: 0,
-					rangemode: "tozero",
-					autorange: "max",
-				},
-				yaxis3: {
-					title: {
-						text: "P",
-						font: {color: '#0097d2'}
-					},
-					tickfont: {color: '#0097d2'},
-					anchor: 'x',
-					overlaying: 'y',
-					side: 'right',
-					minallowed: 0,
-					rangemode: "tozero",
-					autorange: "max",
-				},
-			};
-
-			Plotly.react(this.$refs.graph, data, layout, {
-				displayModeBar: false,
-				responsive: true,
-			});
+		cancelNumberInput() {
+			this.showNumberInput = false;
+			if (this._numberInputResolve) { this._numberInputResolve(null); this._numberInputResolve = null; }
 		},
 
+		numpadChar(char) {
+			const ni = this.numberInput;
 
-		evaluateDSL: async function (text) {
-			const dslFunction = await functionWithTimeout((tempV, tempI, text) => {
-				const queue = [];
-				const scope = {
-					V: (v) => {
-						if (v) {
-							tempV = v;
-							queue.push({type: 'V', args: [v]});
-						} else {
-							return tempV;
-						}
-					},
-					I: (i) => {
-						if (i) {
-							tempI = i;
-							queue.push({type: 'I', args: [i]});
-						} else {
-							return tempI;
-						}
-					},
-					ON: () => {
-						queue.push({type: 'ON'});
-					},
-					OFF: () => {
-						queue.push({type: 'OFF'});
-					},
-					SLEEP: (n) => {
-						queue.push({type: 'SLEEP', args: [n] });
-					},
-					times: function (n, f) {
-						for (let i = 0; i < n; i++) {
-							f(i);
-						}
-					}
-				};
+			// Check if char matches one of our unit buttons
+			const unitMultipliers = {
+				'mV': 1e-3, 'V': 1, 'mA': 1e-3, 'A': 1,
+				'mW': 1e-3, 'W': 1, '°C': 1, '℃': 1,
+				'x1': 1, 'k': 1e3, 'm': 1e-3,
+			};
 
-				const argumentNames = Object.keys(scope);
-				const argumentValues = argumentNames.map((name) => scope[name]);
-
-				Function.apply(null, argumentNames.concat(text)).apply(null, argumentValues);
-				return queue;
-			}, 500);
-
-
-			let queue = [];
-			let tempV = this.device.setVoltage;
-			let tempI = this.device.setCurrent;
-			try {
-				queue = await dslFunction(tempV, tempI, text);
-			} catch (e) {
-				alert(e.message, e)
+			if (ni.units.includes(char) && unitMultipliers[char] !== undefined) {
+				const baseStr = ni.input || ni.prev || '0';
+				const val = parseFloat(baseStr) * unitMultipliers[char];
+				if (this._numberInputResolve) { this._numberInputResolve(isNaN(val) ? null : val); this._numberInputResolve = null; }
+				this.showNumberInput = false;
 				return;
 			}
 
+			if (/^[0-9]$/.test(char)) {
+				ni.input += char;
+			} else if (char === '.' && !ni.input.includes('.')) {
+				ni.input += char;
+			} else if (char === '⌫' || char === 'Backspace') {
+				if (ni.input.length > 0) ni.input = ni.input.slice(0, -1);
+				else this.cancelNumberInput();
+			} else if (char === 'Escape') {
+				this.cancelNumberInput();
+			} else if (char === 'Enter') {
+				// Enter with no unit selection = treat as the last unit (most natural)
+				const lastUnit = ni.units[ni.units.length - 1];
+				if (lastUnit) this.numpadChar(lastUnit);
+			}
+		},
+
+		formatNumberForInput(n) {
+			if (n === '' || n === undefined || n === null) return '0.000';
+			const s = typeof n === 'number' ? n.toFixed(3) : String(n);
+			return s;
+		},
+
+		// ─── FORMAT HELPERS ──────────────────────────────────────────────────
+		fmtV(n) { return sprintf(n < 10 ? "%05.3f" : "%05.2f", n || 0); },
+		fmtA(n) { return sprintf(n < 10 ? "%05.3f" : "%05.2f", n || 0); },
+		fmtW(n) { return sprintf(n < 100 ? "%06.3f" : "%06.2f", n || 0); },
+		fmtN(n) { return sprintf("%.3f", n || 0); },
+
+		formatDateTime(date) {
+			return date.toISOString().replace('T', ' ').substring(0, 19);
+		},
+
+		// ─── GRAPH ───────────────────────────────────────────────────────────
+		updateGraph() {
+			const el = this.$refs.graphEl;
+			if (!el) return;
+
+			const duration = this.graphOptions.duration * 1000;
+			const now = new Date();
+			const cutoff = new Date(now - duration);
+
+			// Filter history to window
+			const windowData = this.history.filter(h => h.time >= cutoff);
+
+			const mkTrace = (key, name, color, yaxis) => ({
+				mode: 'lines',
+				x: windowData.map(h => h.time),
+				y: windowData.map(h => h[key]),
+				name, yaxis,
+				line: { width: 2, color, shape: 'linear' },
+				hovertemplate: `%{y:.3f}`,
+			});
+
+			const data = [];
+			if (this.graphOptions.voltage) data.push(mkTrace('v', 'V', '#00d4ff', 'y'));
+			if (this.graphOptions.current) data.push(mkTrace('i', 'A', '#ff9100', 'y2'));
+			if (this.graphOptions.power)   data.push(mkTrace('p', 'W', '#00e676', 'y3'));
+
+			const layout = {
+				title: { text: '' },
+				showlegend: false,
+				margin: { t: 10, b: 40, l: 0, r: 0 },
+				plot_bgcolor: 'rgba(0,0,0,0)',
+				paper_bgcolor: 'rgba(0,0,0,0)',
+				font: { family: "'Space Mono', monospace", size: 10, color: '#7878a0' },
+				xaxis: {
+					domain: [0.1, 0.9],
+					type: 'date',
+					range: [cutoff, now],
+					tickformat: '%H:%M:%S',
+					gridcolor: 'rgba(255,255,255,0.05)',
+					linecolor: 'rgba(255,255,255,0.08)',
+					tickcolor: 'rgba(255,255,255,0.08)',
+					tickfont: { color: '#7878a0', size: 9 },
+				},
+				yaxis: {
+					title: { text: 'V', font: { color: '#00d4ff', size: 10 } },
+					tickfont: { color: '#00d4ff', size: 9 },
+					minallowed: 0, rangemode: 'tozero', autorange: 'max',
+					gridcolor: 'rgba(0,212,255,0.08)',
+					linecolor: 'rgba(0,212,255,0.15)',
+					visible: this.graphOptions.voltage,
+				},
+				yaxis2: {
+					title: { text: 'A', font: { color: '#ff9100', size: 10 } },
+					tickfont: { color: '#ff9100', size: 9 },
+					anchor: 'free', overlaying: 'y', side: 'left', position: 0.04,
+					minallowed: 0, rangemode: 'tozero', autorange: 'max', showgrid: false,
+					visible: this.graphOptions.current,
+				},
+				yaxis3: {
+					title: { text: 'W', font: { color: '#00e676', size: 10 } },
+					tickfont: { color: '#00e676', size: 9 },
+					anchor: 'x', overlaying: 'y', side: 'right',
+					minallowed: 0, rangemode: 'tozero', autorange: 'max', showgrid: false,
+					visible: this.graphOptions.power,
+				},
+			};
+
+			Plotly.react(el, data, layout, { displayModeBar: false, responsive: true });
+		},
+
+		// ─── PROGRAM ─────────────────────────────────────────────────────────
+		async evaluateDSL(text) {
+			const dslFunction = await functionWithTimeout((tempV, tempI, text) => {
+				const queue = [];
+				const scope = {
+					V: (v) => { if (v !== undefined) { tempV = v; queue.push({ type: 'V', args: [v] }); } else return tempV; },
+					I: (i) => { if (i !== undefined) { tempI = i; queue.push({ type: 'I', args: [i] }); } else return tempI; },
+					ON: () => queue.push({ type: 'ON' }),
+					OFF: () => queue.push({ type: 'OFF' }),
+					SLEEP: (n) => queue.push({ type: 'SLEEP', args: [n] }),
+					times: (n, f) => { for (let i = 0; i < n; i++) f(i); },
+				};
+				const keys = Object.keys(scope);
+				const vals = keys.map(k => scope[k]);
+				Function.apply(null, keys.concat(text)).apply(null, vals);
+				return queue;
+			}, 1000);
+
+			let queue;
+			try {
+				queue = await dslFunction(this.device.setVoltage, this.device.setCurrent, text);
+			} catch (e) {
+				this.notify('Program error: ' + (e.message || e), 'err');
+				return;
+			}
 
 			this.programRunning = true;
 			this.programRemaining = queue.length;
-			console.log('executeCommands');
-			await this.dps.executeCommands(queue, Comlink.proxy((n) => {
-				this.programRemaining = n;
-			}));
-			this.programRunning = false;
+
+			try {
+				await this.dps.executeCommands(queue, Comlink.proxy(n => { this.programRemaining = n; }));
+			} finally {
+				this.programRunning = false;
+				this.notify('Program complete', 'ok');
+			}
 		},
 
-		runProgram: function () {
-			this.evaluateDSL(this.program);
-		},
+		runProgram() { this.evaluateDSL(this.program); },
+		abortProgram() { this.dps.abortExecuteCommands(); },
 
-		abortProgram: function () {
-			this.dps.abortExecuteCommands();
-		},
+		// ─── HISTORY ─────────────────────────────────────────────────────────
+		resetHistory() { this.history = []; this.tableHistory = []; this.updateGraph(); },
 
-		resetHistory: function () {
-			this.history = [];
-		},
-
-		downloadHistory: function () {
-			const csv = this.history.map((h) => 
-				[ h.time.toISOString(), h.v, h.i, h.p ].join('\t')
-			);
-			csv.unshift(['Time', 'Voltage', 'Current', 'Power'].join('\t'));
-			const blob = new Blob([csv.join('\n')], {type: 'text/tab-separated-values'});
-			const url = URL.createObjectURL(blob);
+		downloadHistory() {
+			const rows = [['Time', 'Voltage', 'Current', 'Power'].join(',')];
+			for (const h of this.history) {
+				rows.push([h.time.toISOString(), h.v.toFixed(4), h.i.toFixed(4), h.p.toFixed(4)].join(','));
+			}
+			const blob = new Blob([rows.join('\n')], { type: 'text/csv' });
 			const a = document.createElement('a');
-			a.href = url;
-			a.download = 'history.csv';
+			a.href = URL.createObjectURL(blob);
+			a.download = `dps150_${new Date().toISOString().replace(/[:T]/g, '-').slice(0, 19)}.csv`;
 			a.click();
+			URL.revokeObjectURL(a.href);
 		},
-	}
-}).use(Vuetify.createVuetify({
-	theme: {
-		defaultTheme: 'light' // or dark
-	}
-})).mount("#app");
 
-
+		// ─── NOTIFICATIONS ───────────────────────────────────────────────────
+		notify(msg, type = 'ok') {
+			this.notif = { show: true, msg, type };
+			clearTimeout(this._notifTimer);
+			this._notifTimer = setTimeout(() => { this.notif.show = false; }, 3000);
+		},
+	},
+}).mount("#app");

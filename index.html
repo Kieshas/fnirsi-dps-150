@@ -1,578 +1,726 @@
 <!DOCTYPE html>
-<html>
-	<head>
-		<meta charset="utf-8"/>
-		<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"/>
+<html lang="en">
+<head>
+	<meta charset="utf-8"/>
+	<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"/>
+	<title>DPS-150 Control</title>
+	<link rel="preconnect" href="https://fonts.googleapis.com">
+	<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+	<link href="https://fonts.googleapis.com/css2?family=Space+Mono:ital,wght@0,400;0,700;1,400&family=Syne:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+	<script src="https://cdn.jsdelivr.net/npm/vue@3.5.13/dist/vue.global.min.js" defer></script>
+	<script src="https://cdn.jsdelivr.net/npm/plotly.js@2.35.2/dist/plotly.min.js" defer></script>
+	<script src="script.js" type="module" defer></script>
+	<style>
+		*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
-		<title>FNIRSI DPS-150</title>
+		:root {
+			--bg: #0a0a0f;
+			--surface: #111118;
+			--surface2: #18181f;
+			--surface3: #22222c;
+			--border: rgba(255,255,255,0.07);
+			--border-bright: rgba(255,255,255,0.15);
+			--text: #e8e8f0;
+			--text-dim: #7878a0;
+			--text-dimmer: #44445a;
+			--accent: #00d4ff;
+			--accent-dim: rgba(0,212,255,0.12);
+			--accent-glow: rgba(0,212,255,0.3);
+			--green: #00e676;
+			--green-dim: rgba(0,230,118,0.12);
+			--red: #ff3d71;
+			--red-dim: rgba(255,61,113,0.12);
+			--orange: #ff9100;
+			--orange-dim: rgba(255,145,0,0.12);
+			--volt-color: #00d4ff;
+			--amp-color: #ff9100;
+			--watt-color: #00e676;
+			--radius: 8px;
+			--font-mono: 'Space Mono', monospace;
+			--font-ui: 'Syne', sans-serif;
+		}
 
-		<link href="https://cdn.jsdelivr.net/npm/@mdi/font@7.x/css/materialdesignicons.min.css" rel="stylesheet">
-		<link href="https://cdn.jsdelivr.net/npm/vuetify@3.7.4/dist/vuetify.min.css" rel="stylesheet">
+		html, body { height: 100%; overflow: hidden; background: var(--bg); color: var(--text); font-family: var(--font-ui); }
 
-		<link rel="preconnect" href="https://fonts.googleapis.com">
-		<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-		<link href="https://fonts.googleapis.com/css2?family=Monomaniac+One&family=Noto+Sans+JP:wght@100..900&display=swap" rel="stylesheet">
+		#app { display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
 
-		<script src="https://cdn.jsdelivr.net/npm/vue@3.5.13/dist/vue.global.min.js" defer></script>
-		<script src="https://cdn.jsdelivr.net/npm/vuetify@3.7.4/dist/vuetify.min.js" defer></script>
-		<script src="https://cdn.jsdelivr.net/npm/plotly.js@2.35.2/dist/plotly.min.js" defer></script>
-		<script src="script.js" type="module" defer></script>
+		/* TOPBAR */
+		.topbar {
+			display: flex; align-items: center; gap: 12px;
+			padding: 0 20px; height: 52px; min-height: 52px;
+			background: var(--surface); border-bottom: 1px solid var(--border);
+			flex-shrink: 0;
+		}
+		.topbar-logo { font-family: var(--font-ui); font-weight: 800; font-size: 13px; letter-spacing: 0.15em; color: var(--accent); text-transform: uppercase; }
+		.topbar-sep { width: 1px; height: 20px; background: var(--border-bright); }
+		.topbar-info { display: flex; align-items: center; gap: 8px; font-family: var(--font-mono); font-size: 12px; color: var(--text-dim); }
+		.topbar-chip {
+			display: inline-flex; align-items: center; gap: 5px;
+			padding: 3px 8px; border-radius: 4px; font-size: 11px; font-family: var(--font-mono);
+			border: 1px solid var(--border-bright); background: var(--surface2);
+		}
+		.topbar-chip.warn { border-color: rgba(255,145,0,0.4); color: var(--orange); }
+		.topbar-chip.err { border-color: rgba(255,61,113,0.4); color: var(--red); }
+		.topbar-chip.ok { border-color: rgba(0,212,255,0.3); color: var(--accent); }
+		.topbar-spacer { flex: 1; }
+		.topbar-actions { display: flex; gap: 8px; }
 
-		<link rev="made" href="mailto:cho45@lowreal.net"/>
-		<link rel="shortcut icon" href="/favicon.ico" type="image/x-icon"/>
+		/* BUTTONS */
+		.btn {
+			display: inline-flex; align-items: center; gap: 6px;
+			padding: 0 14px; height: 32px; border-radius: var(--radius);
+			font-family: var(--font-ui); font-size: 12px; font-weight: 600; letter-spacing: 0.05em;
+			cursor: pointer; border: none; outline: none; transition: all 0.15s; white-space: nowrap;
+		}
+		.btn svg { width: 14px; height: 14px; }
+		.btn-ghost { background: transparent; border: 1px solid var(--border-bright); color: var(--text-dim); }
+		.btn-ghost:hover { background: var(--surface3); color: var(--text); border-color: var(--border-bright); }
+		.btn-accent { background: var(--accent-dim); border: 1px solid var(--accent); color: var(--accent); }
+		.btn-accent:hover { background: var(--accent); color: #000; }
+		.btn-green { background: var(--green-dim); border: 1px solid var(--green); color: var(--green); }
+		.btn-green:hover { background: var(--green); color: #000; }
+		.btn-red { background: var(--red-dim); border: 1px solid var(--red); color: var(--red); }
+		.btn-red:hover { background: var(--red); color: #fff; }
+		.btn-orange { background: var(--orange-dim); border: 1px solid var(--orange); color: var(--orange); }
+		.btn-orange:hover { background: var(--orange); color: #000; }
+		.btn:disabled { opacity: 0.35; cursor: not-allowed; pointer-events: none; }
 
-		<style>
-			.monomaniac-one-regular {
-				font-family: "Monomaniac One", sans-serif;
-				font-weight: 400;
-				font-style: normal;
-			}
+		/* LAYOUT */
+		.layout { display: flex; flex: 1; overflow: hidden; }
 
+		/* LEFT PANEL - meters */
+		.panel-left {
+			width: 280px; min-width: 280px; display: flex; flex-direction: column;
+			background: var(--surface); border-right: 1px solid var(--border); overflow-y: auto;
+		}
 
-			// <uniquifier>: Use a unique and descriptive class name
-			// <weight>: Use a value from 100 to 900
+		/* METER DISPLAY */
+		.meter-output {
+			padding: 20px 20px 16px;
+			border-bottom: 1px solid var(--border);
+			position: relative;
+		}
+		.meter-status-bar {
+			display: flex; align-items: center; gap: 6px; margin-bottom: 14px;
+		}
+		.status-dot {
+			width: 8px; height: 8px; border-radius: 50%;
+			background: var(--text-dimmer); transition: all 0.3s;
+		}
+		.status-dot.active { background: var(--green); box-shadow: 0 0 8px var(--green); animation: pulse-dot 2s infinite; }
+		.status-dot.error { background: var(--red); box-shadow: 0 0 8px var(--red); }
+		@keyframes pulse-dot { 0%,100% { opacity: 1; } 50% { opacity: 0.4; } }
+		.status-text { font-size: 11px; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-dim); }
 
-			.noto-sans-jp-normal {
-				font-family: "Noto Sans JP", serif;
-				font-optical-sizing: auto;
-				font-weight: 600;
-				font-style: normal;
-			}
+		.meter-row { margin-bottom: 8px; cursor: pointer; padding: 8px; border-radius: 6px; transition: background 0.1s; }
+		.meter-row:hover { background: var(--surface3); }
+		.meter-row-label { font-size: 10px; font-weight: 700; letter-spacing: 0.15em; text-transform: uppercase; margin-bottom: 3px; }
+		.meter-row-label.v { color: var(--volt-color); }
+		.meter-row-label.a { color: var(--amp-color); }
+		.meter-row-label.w { color: var(--watt-color); }
+		.meter-value {
+			font-family: var(--font-mono); font-size: 36px; line-height: 1;
+			display: flex; align-items: baseline; gap: 6px;
+		}
+		.meter-value.v { color: var(--volt-color); }
+		.meter-value.a { color: var(--amp-color); }
+		.meter-value.w { color: var(--watt-color); }
+		.meter-value.dim { color: var(--text-dimmer); }
+		.meter-unit { font-size: 16px; }
+		.meter-set { font-family: var(--font-mono); font-size: 11px; color: var(--text-dimmer); margin-top: 2px; }
+		.meter-set span { color: var(--text-dim); }
 
-			body {
-				font-family: "Noto Sans JP", serif;
-				font-optical-sizing: auto;
-				font-weight: 600;
-				font-style: normal;
-			}
+		.meter-badges { display: flex; gap: 6px; margin-top: 12px; }
+		.badge {
+			padding: 3px 8px; border-radius: 4px; font-size: 11px; font-weight: 700; letter-spacing: 0.1em;
+			border: 1px solid currentColor;
+		}
+		.badge.mode-cv { color: var(--volt-color); background: rgba(0,212,255,0.1); }
+		.badge.mode-cc { color: var(--amp-color); background: rgba(255,145,0,0.1); }
+		.badge.prot-ok { color: var(--green); background: rgba(0,230,118,0.08); }
+		.badge.prot-err { color: var(--red); background: rgba(255,61,113,0.12); animation: flash 0.5s infinite; }
+		@keyframes flash { 0%,100% { opacity: 1; } 50% { opacity: 0.4; } }
 
-			.main-view {
-				font-family: "Monomaniac One", sans-serif;
-				font-weight: 400;
-				font-style: normal;
-				font-size: 80px;
-				text-align: right;
-				line-height: 1;
-				padding: 20px;
-			}
+		/* QUICK CONTROLS */
+		.panel-section { padding: 14px 16px; border-bottom: 1px solid var(--border); }
+		.panel-section-title { font-size: 10px; font-weight: 700; letter-spacing: 0.15em; text-transform: uppercase; color: var(--text-dimmer); margin-bottom: 10px; }
 
-			.main-view .set {
-				font-size: 50%;
-			}
+		.output-toggle {
+			width: 100%; padding: 10px; border-radius: var(--radius);
+			font-family: var(--font-ui); font-size: 13px; font-weight: 700; letter-spacing: 0.05em;
+			cursor: pointer; border: 1px solid; transition: all 0.15s; text-align: center;
+		}
+		.output-toggle.off { background: var(--green-dim); border-color: var(--green); color: var(--green); }
+		.output-toggle.off:hover { background: var(--green); color: #000; }
+		.output-toggle.on { background: var(--red-dim); border-color: var(--red); color: var(--red); }
+		.output-toggle.on:hover { background: var(--red); color: #fff; }
+		.output-toggle:disabled { opacity: 0.3; cursor: not-allowed; pointer-events: none; }
 
-			#app {
-				margin: 0 auto;
-			}
+		.metering-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
+		.metering-stat { text-align: center; flex: 1; padding: 8px; background: var(--surface2); border-radius: 6px; border: 1px solid var(--border); }
+		.metering-stat-val { font-family: var(--font-mono); font-size: 13px; color: var(--text); }
+		.metering-stat-lbl { font-size: 10px; color: var(--text-dimmer); margin-top: 2px; }
 
-			p.note {
-				margin: 1em 0;
-				font-size: 90%;
-				max-width: 30em;
-				color: #333;
-			}
+		/* INPUT/VOLTAGE DISPLAY */
+		.input-stat { display: flex; gap: 8px; }
+		.input-stat-box { flex: 1; padding: 8px; background: var(--surface2); border-radius: 6px; border: 1px solid var(--border); }
+		.input-stat-val { font-family: var(--font-mono); font-size: 14px; color: var(--text); }
+		.input-stat-lbl { font-size: 10px; color: var(--text-dimmer); margin-top: 2px; letter-spacing: 0.05em; }
 
-			.main-view .unit {
-				font-size: 50%;
-			}
+		/* CENTER - GRAPH */
+		.panel-center { flex: 1; display: flex; flex-direction: column; overflow: hidden; min-width: 0; }
+		.graph-area { flex: 1; position: relative; overflow: hidden; }
+		.graph-container { width: 100%; height: 100%; }
 
-			.voltage {
-				color: oklch(63.11% 0.1964 139.76)
-			}
+		.graph-controls {
+			display: flex; align-items: center; gap: 12px; padding: 8px 16px;
+			background: var(--surface); border-top: 1px solid var(--border); flex-shrink: 0;
+		}
+		.graph-legend { display: flex; gap: 12px; }
+		.graph-legend-item { display: flex; align-items: center; gap: 6px; cursor: pointer; padding: 4px 8px; border-radius: 4px; transition: background 0.1s; }
+		.graph-legend-item:hover { background: var(--surface3); }
+		.graph-legend-item.off { opacity: 0.35; }
+		.graph-legend-dot { width: 10px; height: 3px; border-radius: 2px; }
+		.graph-legend-label { font-size: 11px; font-weight: 600; color: var(--text-dim); }
+		.graph-duration { display: flex; align-items: center; gap: 6px; margin-left: auto; font-size: 11px; color: var(--text-dim); }
+		.graph-duration select {
+			background: var(--surface2); border: 1px solid var(--border-bright); color: var(--text);
+			padding: 3px 6px; border-radius: 4px; font-family: var(--font-ui); font-size: 11px; cursor: pointer;
+		}
 
-			.current {
-				color: oklch(63.11% 0.1964 26.48)
-			}
+		/* RIGHT PANEL - TABS */
+		.panel-right {
+			width: 340px; min-width: 340px; display: flex; flex-direction: column;
+			background: var(--surface); border-left: 1px solid var(--border);
+		}
 
-			.voltage.v-chip {
-				background: oklch(63.11% 0.1964 139.76);
-				color: white;
-			}
+		.tabs-nav { display: flex; border-bottom: 1px solid var(--border); flex-shrink: 0; overflow-x: auto; }
+		.tab-btn {
+			padding: 12px 14px; font-size: 11px; font-weight: 700; letter-spacing: 0.05em;
+			cursor: pointer; border: none; background: transparent; color: var(--text-dimmer);
+			text-transform: uppercase; white-space: nowrap; border-bottom: 2px solid transparent;
+			transition: all 0.15s; font-family: var(--font-ui);
+		}
+		.tab-btn:hover { color: var(--text); background: var(--surface2); }
+		.tab-btn.active { color: var(--accent); border-bottom-color: var(--accent); background: var(--accent-dim); }
 
-			.current.v-chip {
-				background: oklch(63.11% 0.1964 26.48);
-				color: white;
-			}
+		.tab-content { flex: 1; overflow-y: auto; padding: 16px; }
 
-			.v-chip {
-				margin-left: 5px;
-			}
+		/* TABLES */
+		.data-table { width: 100%; border-collapse: collapse; }
+		.data-table th, .data-table td {
+			padding: 8px 10px; text-align: left; font-size: 12px;
+			border-bottom: 1px solid var(--border);
+		}
+		.data-table th { color: var(--text-dimmer); font-weight: 600; letter-spacing: 0.05em; font-size: 11px; text-transform: uppercase; }
+		.data-table td { color: var(--text); font-family: var(--font-mono); }
+		.data-table tr:last-child th, .data-table tr:last-child td { border-bottom: none; }
 
-			.power {
-				color: oklch(63.11% 0.1964 230.46)
-			}
+		/* MEMORY GROUPS */
+		.group-row {
+			display: grid; grid-template-columns: 48px 1fr 1fr 48px; gap: 6px;
+			align-items: center; padding: 6px; border-radius: 6px;
+			border: 1px solid var(--border); margin-bottom: 6px; transition: border-color 0.15s;
+		}
+		.group-row.changed { border-color: var(--orange); background: var(--orange-dim); }
+		.group-num { font-weight: 700; font-size: 11px; color: var(--text-dimmer); text-align: center; }
+		.group-val {
+			font-family: var(--font-mono); font-size: 13px; padding: 6px 8px;
+			background: var(--surface2); border-radius: 4px; border: 1px solid var(--border);
+			cursor: pointer; transition: all 0.1s; text-align: right;
+		}
+		.group-val:hover { border-color: var(--border-bright); background: var(--surface3); }
+		.group-val.v { color: var(--volt-color); }
+		.group-val.a { color: var(--amp-color); }
+		.group-apply {
+			padding: 5px 8px; border-radius: 4px; font-size: 11px; font-weight: 700;
+			cursor: pointer; border: 1px solid; text-align: center; transition: all 0.15s;
+		}
+		.group-apply.same { color: var(--text-dimmer); border-color: var(--border); background: transparent; }
+		.group-apply.same:hover { color: var(--green); border-color: var(--green); background: var(--green-dim); }
+		.group-apply.changed { color: var(--orange); border-color: var(--orange); background: var(--orange-dim); }
+		.group-apply.changed:hover { background: var(--orange); color: #000; }
 
-			.mode {
-				font-size: 50%;
-			}
+		/* PROTECTION */
+		.prot-row {
+			display: flex; align-items: center; padding: 8px 0;
+			border-bottom: 1px solid var(--border); gap: 10px;
+		}
+		.prot-row:last-child { border-bottom: none; }
+		.prot-label { flex: 1; font-size: 12px; color: var(--text-dim); letter-spacing: 0.03em; }
+		.prot-val {
+			font-family: var(--font-mono); font-size: 13px; color: var(--text);
+			padding: 5px 10px; background: var(--surface2); border: 1px solid var(--border);
+			border-radius: 4px; cursor: pointer; min-width: 90px; text-align: right;
+			transition: all 0.1s;
+		}
+		.prot-val:hover { border-color: var(--border-bright); background: var(--surface3); }
 
-			.info {
-				font-size: 25%;
-			}
+		/* PROGRAM */
+		.program-editor {
+			width: 100%; background: var(--surface2); border: 1px solid var(--border);
+			border-radius: var(--radius); color: var(--text); font-family: var(--font-mono);
+			font-size: 12px; padding: 10px; resize: none; outline: none; min-height: 160px;
+			line-height: 1.6;
+		}
+		.program-editor:focus { border-color: var(--border-bright); }
+		.program-ref { margin-top: 10px; }
+		.program-ref-title { font-size: 10px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-dimmer); margin-bottom: 6px; }
+		.cmd-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+		.cmd-item { background: var(--surface2); border: 1px solid var(--border); border-radius: 4px; padding: 5px 8px; }
+		.cmd-name { font-family: var(--font-mono); font-size: 11px; color: var(--accent); }
+		.cmd-desc { font-size: 10px; color: var(--text-dimmer); margin-top: 1px; }
+		.program-bar { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+		.program-progress { font-family: var(--font-mono); font-size: 11px; color: var(--text-dim); }
+		.example-picker { position: relative; }
+		.example-dropdown {
+			position: absolute; bottom: calc(100% + 6px); right: 0; z-index: 100;
+			background: var(--surface); border: 1px solid var(--border-bright); border-radius: var(--radius);
+			min-width: 160px; overflow: hidden; box-shadow: 0 8px 24px rgba(0,0,0,0.5);
+		}
+		.example-item { padding: 9px 14px; font-size: 12px; cursor: pointer; transition: background 0.1s; }
+		.example-item:hover { background: var(--surface3); color: var(--accent); }
 
-			.enabled {
-				background: repeating-linear-gradient(-45deg, #ffffff, #ffffff 5px, #fce6ba 5px, #fce6ba 10px);
-			}
+		/* HISTORY */
+		.history-table { width: 100%; border-collapse: collapse; font-size: 11px; }
+		.history-table th, .history-table td { padding: 5px 8px; border-bottom: 1px solid var(--border); }
+		.history-table th { color: var(--text-dimmer); font-weight: 600; letter-spacing: 0.05em; position: sticky; top: 0; background: var(--surface); z-index: 1; }
+		.history-table td { font-family: var(--font-mono); color: var(--text); }
+		.history-actions { display: flex; gap: 8px; margin-bottom: 10px; }
 
-			.v-app-bar .v-btn {
-				margin: 10px;
-			}
+		/* SETTINGS */
+		.setting-row { display: flex; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--border); }
+		.setting-row:last-child { border-bottom: none; }
+		.setting-label { flex: 1; font-size: 12px; color: var(--text-dim); }
+		.setting-val {
+			font-family: var(--font-mono); font-size: 13px;
+			padding: 5px 10px; background: var(--surface2); border: 1px solid var(--border);
+			border-radius: 4px; cursor: pointer; min-width: 70px; text-align: center;
+			transition: all 0.1s;
+		}
+		.setting-val:hover { border-color: var(--border-bright); background: var(--surface3); }
 
-			.v-card {
-			}
+		/* OVERLAY */
+		.overlay {
+			position: fixed; inset: 0; z-index: 1000;
+			display: flex; align-items: center; justify-content: center;
+			background: rgba(10,10,15,0.85); backdrop-filter: blur(6px);
+		}
+		.overlay-card {
+			background: var(--surface); border: 1px solid var(--border-bright);
+			border-radius: 12px; padding: 40px; text-align: center; max-width: 360px; width: 90%;
+		}
+		.overlay-icon { font-size: 40px; margin-bottom: 20px; opacity: 0.5; }
+		.overlay-title { font-size: 18px; font-weight: 700; margin-bottom: 8px; }
+		.overlay-sub { font-size: 13px; color: var(--text-dim); margin-bottom: 28px; line-height: 1.5; }
+		.overlay-err { color: var(--red); font-size: 12px; margin-top: 12px; font-family: var(--font-mono); min-height: 16px; }
 
-			.changeable {
-				cursor: pointer;
-			}
+		/* NUMBER INPUT DIALOG */
+		.dialog-backdrop {
+			position: fixed; inset: 0; z-index: 500;
+			background: rgba(0,0,0,0.7); backdrop-filter: blur(4px);
+			display: flex; align-items: center; justify-content: center;
+		}
+		.dialog-card {
+			background: var(--surface); border: 1px solid var(--border-bright);
+			border-radius: 12px; width: 320px; overflow: hidden;
+			box-shadow: 0 20px 60px rgba(0,0,0,0.5);
+		}
+		.dialog-header {
+			padding: 16px 20px; border-bottom: 1px solid var(--border);
+			display: flex; align-items: center; justify-content: space-between;
+		}
+		.dialog-title { font-size: 14px; font-weight: 700; }
+		.dialog-close { background: none; border: none; color: var(--text-dim); cursor: pointer; font-size: 18px; line-height: 1; }
+		.dialog-close:hover { color: var(--text); }
+		.dialog-desc { padding: 10px 20px 0; font-size: 12px; color: var(--text-dim); }
+		.dialog-display {
+			padding: 14px 20px 8px; text-align: right;
+			font-family: var(--font-mono); font-size: 36px; font-weight: 700; line-height: 1;
+			display: flex; align-items: baseline; justify-content: flex-end; gap: 8px;
+		}
+		.dialog-display-val { color: var(--text); }
+		.dialog-display-val.placeholder { color: var(--text-dimmer); }
+		.dialog-display-unit { font-size: 18px; color: var(--text-dim); }
+		.numpad {
+			display: grid; grid-template-columns: repeat(4, 1fr);
+			gap: 6px; padding: 10px 14px 14px;
+		}
+		.numpad-btn {
+			padding: 0; height: 52px; border-radius: 6px; border: 1px solid var(--border);
+			background: var(--surface2); color: var(--text); font-family: var(--font-mono);
+			font-size: 16px; cursor: pointer; transition: all 0.1s;
+			display: flex; align-items: center; justify-content: center;
+		}
+		.numpad-btn:hover { background: var(--surface3); border-color: var(--border-bright); }
+		.numpad-btn:active { transform: scale(0.95); }
+		.numpad-btn.unit { background: var(--accent-dim); border-color: var(--accent); color: var(--accent); font-size: 13px; font-family: var(--font-ui); font-weight: 700; }
+		.numpad-btn.unit:hover { background: var(--accent); color: #000; }
+		.numpad-btn.del { border-color: var(--red-dim); color: var(--red); }
+		.numpad-btn.del:hover { background: var(--red-dim); }
+		.numpad-btn.empty { opacity: 0; pointer-events: none; }
 
-			.changeable .v-btn {
-				visibility: hidden;
-			}
+		/* SCROLLBAR */
+		::-webkit-scrollbar { width: 5px; height: 5px; }
+		::-webkit-scrollbar-track { background: transparent; }
+		::-webkit-scrollbar-thumb { background: var(--surface3); border-radius: 3px; }
+		::-webkit-scrollbar-thumb:hover { background: var(--border-bright); }
 
-			.changeable:hover {
-				cursor: pointer;
-				background: rgb(200, 200, 200, 0.5);
-			}
-
-			.changeable:hover .v-btn {
-				visibility: visible;
-			}
-
-			.groups .changeable.changed {
-				background: #ffcccc;
-			}
-
-			#numberInputting {
-				font-size: 200%;
-				text-align: right;
-				font-weight: bold;
-				padding: 20px 2px;
-			}
-			
-			#numberInput {
-				width: 100%;
-				table-layout: fixed;
-			}
-
-			#numberInput .v-btn {
-				margin: 0;
-				min-width: auto;
-				min-height: 10vh;
-				width: 100%;
-				box-sizing: border-box;
-				background: #efefef;
-				font-size: 200%;
-				text-transform: none;
-			}
-		</style>
-	</head>
-	<body>
-		<div id="app">
-			<v-app>
-				<v-app-bar density="default">
-					<v-app-bar-title>
-						{{ device.modelName }} {{ device.firmwareVersion }} {{ device.hardwareVersion }}
-					</v-app-bar-title>
-
-					<v-spacer></v-spacer>
-
-					<span class="ms-2">
-						<v-chip>{{ device.temperature.toFixed(0) }}°C</v-chip>
-						<v-chip :color="device.protectionState === 'LVP' ? 'red' : 'default'">Input: {{ formatNumber(device.inputVoltage) }}V</v-chip>
-					</span>
-
-					<v-btn class="connect" icon  variant="flat" color="red" @click="connect" v-if="!port">
-						<v-icon>mdi-link-off</v-icon>
-						<v-tooltip activator="parent" location="bottom">Connect</v-tooltip>
-					</v-btn>
-					<v-btn class="disconnect" icon variant="flat" color="green" @click="disconnect" v-else>
-						<v-icon>mdi-link</v-icon>
-						<v-tooltip activator="parent" location="bottom">Disconnect</v-tooltip>
-					</v-btn>
-
-					<v-btn icon variant="flat" color="green" @click="enable" v-if="!device.outputClosed" title="Enable" :disabled="!port">
-						<v-icon>mdi-power</v-icon>
-						<v-tooltip activator="parent" location="bottom">Enable Output</v-tooltip>
-					</v-btn>
-
-					<v-btn icon variant="flat" color="red" @click="disable" v-if="device.outputClosed" title="Disable">
-						<v-icon>mdi-power</v-icon>
-						<v-tooltip activator="parent" location="bottom">Disable Output</v-tooltip>
-					</v-btn>
-
-					<!-- v-menu>
-						<template v-slot:activator="{ props }">
-							<v-btn icon="mdi-dots-vertical" variant="text" v-bind="props"></v-btn>
-						</template>
-
-						<v-list>
-							<v-list-item>
-								<v-list-item-title>test</v-list-item-title>
-							</v-list-item>
-						</v-list>
-					</v-menu -->
-				</v-app-bar>
-
-				<v-main>
-					<v-container>
-						<div class="d-flex">
-							<div class="flex-fill" style="padding: 10px; height: 500px">
-								<div style="position: relative; height: 100%">
-									<div ref="graph" stlye=""></div>
-									<div class="d-flex justify-center" style="position: absolute; bottom: 0">
-										<v-checkbox label="Voltage" hide-details color="green" v-model="graphOptions.voltage"></v-checkbox>
-										<v-checkbox label="Current" hide-details color="red" v-model="graphOptions.current"></v-checkbox>
-										<v-checkbox label="Power" hide-details color="blue" v-model="graphOptions.power"></v-checkbox>
-									</div>
-								</div>
-							</div>
-
-							<div class="main-view" :class="{ enabled: device.outputClosed }" style="width: 300px">
-								<div class="changeable voltage" @click="changeVoltage">
-									<span>{{ port ? formatNumber(device.outputVoltage) : "-" }}</span><span class="unit">V</span>
-									<div class="set">
-										vset <span>{{ formatNumber(device.setVoltage) }}</span><span class="unit">V</span>
-									</div>
-								</div>
-								<div class="changeable current" @click="changeCurrent">
-									<span>{{ port ? formatNumber(device.outputCurrent) : "-" }}</span><span class="unit">A</span>
-									<div class="set">
-										cset <span>{{ formatNumber(device.setCurrent) }}</span><span class="unit">A</span>
-									</div>
-								</div>
-								<div class="power">
-									<span>{{ port ? formatNumber(device.outputPower) : "-" }}</span><span class="unit">W</span>
-								</div>
-								<v-chip :class="{ current: device.mode === 'CC', voltage: device.mode === 'CV' }" variant="flat" size="large">
-									{{ device.mode }}
-									<v-tooltip activator="parent" location="start">
-										{{ device.mode === 'CC' ? 'Constant Current' : 'Constant Voltage' }}
-									</v-tooltip>
-								</v-chip>
-								<v-chip :color="device.protectionState ? 'red' : 'green' " variant="flat" size="large">
-									{{ device.protectionState || "OK" }}
-									<v-tooltip activator="parent" location="start">
-										{{ formatProtectionState(device.protectionState) }}
-									</v-tooltip>
-								</v-chip>
-							</div>
-						</div>
-
-						<v-card>
-							<v-tabs v-model="tab">
-								<v-tab value="memory">Memory Groups</v-tab>
-								<v-tab value="metering">Metering</v-tab>
-								<v-tab value="protections">Protections</v-tab>
-								<v-tab value="program">Program</v-tab>
-								<v-tab value="history">History</v-tab>
-								<v-tab value="settings">Settings</v-tab>
-							</v-tabs>
-
-							<v-card-text>
-								<v-tabs-window v-model="tab">
-									<v-tabs-window-item value="memory">
-										<v-table density="compact" style="max-width: 30em" class="groups">
-											<template v-if="true">
-												<tbody>
-													<tr v-for="group in groups">
-														<td>
-															<v-btn size="x-small" :color="groupChanged(group) ? 'red' : 'green'" variant="flat" @click="setGroup(group)">
-																M{{ group.n }}
-																<v-tooltip activator="parent" location="start">
-																	{{ groupChanged(group) ? 'Update with changed values' : `Set M${group.n}` }}
-																</v-tooltip>
-															</v-btn>
-														</td>
-														<td @click="editGroupVoltage(group)" class="changeable" :class="{ changed: groupChanged(group, 'V') }">
-															{{ formatNumber(groupsInput[group.n].setVoltage || group.setVoltage) }}V
-															<v-btn size="x-small" color="green" variant="flat">set</v-btn>
-														</td>
-														<td @click="editGroupCurrent(group)" class="changeable" :class="{ changed: groupChanged(group, 'I') }">
-															{{ formatNumber(groupsInput[group.n].setCurrent || group.setCurrent) }}A
-															<v-btn size="x-small" color="green" variant="flat">set</v-btn>
-														</td>
-													</tr>
-												</tbody>
-											</template>
-										</v-table>
-									</v-tabs-window-item>
-									<v-tabs-window-item value="metering">
-										<v-btn @click="startMetering" color="green" v-if="device.meteringClosed">Start</v-btn>
-										<v-btn @click="stopMetering" color="red" v-else>Stop</v-btn>
-										<v-table density="compact" style="max-width: 30em">
-											<template v-if="true">
-												<tbody>
-													<tr>
-														<td>Output Capacity</td>
-														<td>
-															<span v-if="device.outputCapacity < 1">
-																{{ formatNumber(device.outputCapacity * 1000) }}mAh
-															</span>
-															<span v-else>
-																{{ formatNumber(device.outputCapacity) }}Ah
-															</span>
-														</td>
-													</tr>
-													<tr>
-														<td>Output Energy</td>
-														<td>
-															<span v-if="device.outputEnergy < 1">
-																{{ formatNumber(device.outputEnergy * 1000) }}mWh
-															</span>
-															<span v-else>
-																{{ formatNumber(device.outputEnergy) }}Wh
-															</span>
-														</td>
-													</tr>
-												</tbody>
-											</template>
-										</v-table>
-									</v-tabs-window-item>
-									<v-tabs-window-item value="protections">
-										<v-table density="compact" style="max-width: 30em">
-											<template v-if="true">
-												<tbody>
-													<tr>
-														<th>Over Voltage Protection</th>
-														<td @click="changeOVP" class="changeable">
-															{{ formatNumber(device.overVoltageProtection) }}V
-															<v-btn size="x-small" color="green" variant="flat">set</v-btn>
-														</td>
-													</tr>
-													<tr>
-														<th>Over Current Protection</th>
-														<td @click="changeOCP" class="changeable">
-															{{ formatNumber(device.overCurrentProtection) }}A
-															<v-btn size="x-small" color="green" variant="flat">set</v-btn>
-														</td>
-													</tr>
-													<tr>
-														<th>Over Power Protection</th>
-														<td @click="changeOPP" class="changeable">
-															{{ formatNumber(device.overPowerProtection) }}W
-															<v-btn size="x-small" color="green" variant="flat">set</v-btn>
-														</td>
-													</tr>
-													<tr>
-														<th>Over Temperature Protection</th>
-														<td @click="changeOTP" class="changeable">
-															{{ formatNumber(device.overTemperatureProtection) }}℃
-															<v-btn size="x-small" color="green" variant="flat">set</v-btn>
-														</td>
-													</tr>
-													<tr>
-														<th>Low Voltage Protection</th>
-														<td @click="changeLVP" class="changeable">
-															{{ formatNumber(device.lowVoltageProtection) }}V
-															<v-btn size="x-small" color="green" variant="flat">set</v-btn>
-														</td>
-													</tr>
-												</tbody>
-											</template>
-										</v-table>
-									</v-tabs-window-item>
-									<v-tabs-window-item value="program">
-										<div class="d-flex">
-											<div class="flex-fill" style="margin-right: 10px">
-											<v-textarea v-model="program" prepend-icon="mdi-code-block-parentheses"
-												style="width: 100%"
-												rows="10"
-												auto-grow
-												></v-textarea>
-												<div class="text-right">
-													<v-btn size="small">
-														Examples
-														<v-menu activator="parent">
-															<v-list>
-																<v-list-item @click="program = example.code" v-for="example in programExamples">{{ example.name }}</v-list-item>
-															</v-list>
-														</v-menu>
-													</v-btn>
-												</div>
-											</div>
-											<div style="width: 25em">
-												<v-table density="compact">
-													<template v-if="true">
-														<tbody>
-															<tr>
-																<th>V(v)</th>
-																<td>Set voltage to `v`</td>
-															</tr>
-															<tr>
-																<th>V()</th>
-																<td>Get current set voltage</td>
-															</tr>
-															<tr>
-																<th>I(i)</th>
-																<td>Set current to `i`</td>
-															</tr>
-															<tr>
-																<th>I()</th>
-																<td>Get current set current</td>
-															</tr>
-															<tr>
-																<th>ON()</th>
-																<td>Enable output</td>
-															</tr>
-															<tr>
-																<th>OFF()</th>
-																<td>Disable output</td>
-															</tr>
-															<tr>
-																<th>SLEEP(ms)</th>
-																<td>Sleep `ms`</td>
-															</tr>
-															<tr>
-																<th>times(n, f)</th>
-																<td>Run `f` for `n` times</td>
-															</tr>
-														</tbody>
-													</template>
-												</v-table>
-												<v-card variant="plain">
-													<v-card-text>
-															The program is executed once and for all. It then builds a command queue. The actual output control is then performed according to the command queue.
-													</v-card-text>
-												</v-card>
-											</div>
-										</div>
-										<v-btn color="green" @click="runProgram" v-if="!programRunning">Run</v-btn>
-										<v-btn color="red" @click="abortProgram" v-else>Abort ({{ programRemaining }} remains)</v-btn>
-									</v-tabs-window-item>
-									<v-tabs-window-item value="history">
-										<v-row>
-											<v-col>
-												<v-btn @click="downloadHistory" :disabled="!history.length" color="deep-orange-darken-1" prepend-icon="mdi-download-box">Download</v-btn>
-											</v-col>
-											<v-col style="text-align: right">
-												<v-btn @click="resetHistory" :disabled="!history.length" color="blue-grey-lighten-2" prepend-icon="mdi-close-box">Reset</v-btn>
-											</v-col>
-										</v-row>
-										<v-data-table
-											density="compact"
-											:headers="historyTableHeaders"
-											:items="history"
-											:items-per-page="10"
-											>
-											<template v-slot:item.time="{ item }">
-												{{ formatDateTime(item.time) }}
-											</template>
-											<template v-slot:item.v="{ item }">
-												{{ formatNumber(item.v) }}V
-											</template>
-											<template v-slot:item.i="{ item }">
-												{{ formatNumber(item.i) }}A
-											</template>
-											<template v-slot:item.p="{ item }">
-												{{ formatNumber(item.p) }}W
-											</template>
-										</v-data-table>
-										<!-- v-table>
-											<template v-if="true">
-												<tbody>
-													<tr v-for="h in history">
-														<td>{{ formatDateTime(h.time) }}</td>
-														<td>{{ formatNumber(h.v) }}</td>
-														<td>{{ formatNumber(h.i) }}</td>
-														<td>{{ formatNumber(h.p) }}</td>
-													</tr>
-												</tbody>
-											</template>
-										</v-table -->
-									</v-tabs-window-item>
-									<v-tabs-window-item value="settings">
-										<v-table density="compact" style="width: 30em">
-											<template v-if="true">
-												<tbody>
-													<tr>
-														<th>Brightness</th>
-														<td @click="editBrightness()" class="changeable">
-															{{ device.brightness }}
-															<v-btn size="x-small" color="green" variant="flat">set</v-btn>
-														</td>
-													</tr>
-													<tr>
-														<th>Volume</th>
-														<td @click="editVolume()" class="changeable">
-															{{ device.volume }}
-															<v-btn size="x-small" color="green" variant="flat">set</v-btn>
-														</td>
-													</tr>
-												</tbody>
-											</template>
-										</v-table>
-									</v-tabs-window-item>
-								</v-tabs-window>
-							</v-card-text>
-						</v-card>
-
-					</v-container>
-				</v-main>
-
-				<v-overlay v-model="connectOverlay" class="justify-center" style="position: fixed" contained>
-					<div style="text-align: center; padding: 5em">
-						<p>Device is not connected</p>
-						<p>
-							<v-btn @click="connect" v-if="!port">Connect</v-btn>
-						</p>
-					</div>
-				</v-overlay>
-			</v-app>
-
-			<v-dialog width="auto" v-model="showNumberInput" id="numberInput">
-				<v-card :title="numberInput.title" v-if="numberInput">
-					<v-divider class="mt-3"></v-divider>
-					<v-card-text>
-
-						<div style="height: 100%; width: 100%; display: flex; flex-direction: column">
-							<div style="flex: 1">
-								<div v-html="numberInput.descriptionHtml" v-if="numberInput.descriptionHtml"></div>
-								<div v-else>
-									{{ numberInput.description || '' }}
-								</div>
-							</div>
-							<div id="numberInputting">
-								<span class="number" v-if="numberInput.input">{{ formatNumberForInput(numberInput.input) }}</span>
-								<span class="number" v-else style="color: rgba(0,0,0,.54);">{{ formatNumberForInput(numberInput.prev) }}</span>
-								<span class="unit">{{ numberInput.unit }}</span>
-							</div>
-							<table id="numberInput">
-								<tr>
-									<td><v-btn variant="tonal" class="" @click="numberInputButton">7</v-btn></td>
-									<td><v-btn variant="tonal" class="" @click="numberInputButton">8</v-btn></td>
-									<td><v-btn variant="tonal" class="" @click="numberInputButton">9</v-btn></td>
-									<td><v-btn variant="tonal" class="" @click="numberInputButton" v-show="numberInput.units[0]">{{ numberInput.units[0] }}</v-btn></td>
-								</tr>
-								<tr>
-									<td><v-btn variant="tonal" class="" @click="numberInputButton">4</v-btn></td>
-									<td><v-btn variant="tonal" class="" @click="numberInputButton">5</v-btn></td>
-									<td><v-btn variant="tonal" class="" @click="numberInputButton">6</v-btn></td>
-									<td><v-btn variant="tonal" class="" @click="numberInputButton" v-show="numberInput.units[1]">{{ numberInput.units[1] }}</v-btn></td>
-								</tr>
-								<tr>
-									<td><v-btn variant="tonal" class="" @click="numberInputButton">1</v-btn></td>
-									<td><v-btn variant="tonal" class="" @click="numberInputButton">2</v-btn></td>
-									<td><v-btn variant="tonal" class="" @click="numberInputButton">3</v-btn></td>
-									<td><v-btn variant="tonal" class="" @click="numberInputButton" v-show="numberInput.units[2]">{{ numberInput.units[2] }}</v-btn></td>
-								</tr>
-								<tr>
-									<td><v-btn variant="tonal" class="" @click="numberInputButton">0</v-btn></td>
-									<td><v-btn variant="tonal" class="" @click="numberInputButton">.</v-btn></td>
-									<td><v-btn variant="tonal" class="" @click="numberInputButton">&#x232B;</v-btn></td>
-									<td><v-btn variant="tonal" class="" @click="numberInputButton" v-show="numberInput.units[3]">{{ numberInput.units[3] }}</v-btn></td>
-								</tr>
-							</table>
-						</div>
-					</v-card-text>
-
-					<template v-slot:actions>
-						<v-btn
-							class="ms-auto"
-							text="Cancel"
-							@click="showNumberInput = false"
-							></v-btn>
-					</template>
-				</v-card>
-			</v-dialog>
+		/* NOTIFICATION */
+		.notif {
+			position: fixed; bottom: 20px; right: 20px; z-index: 2000;
+			padding: 10px 16px; border-radius: 8px; font-size: 12px; font-weight: 600;
+			background: var(--surface); border: 1px solid var(--border-bright);
+			box-shadow: 0 8px 24px rgba(0,0,0,0.5);
+			animation: slideIn 0.2s ease;
+		}
+		.notif.ok { border-color: var(--green); color: var(--green); }
+		.notif.err { border-color: var(--red); color: var(--red); }
+		@keyframes slideIn { from { transform: translateY(10px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
+	</style>
+</head>
+<body>
+<div id="app">
+	<!-- CONNECT OVERLAY -->
+	<div class="overlay" v-if="showOverlay">
+		<div class="overlay-card">
+			<div class="overlay-icon">⚡</div>
+			<div class="overlay-title">DPS-150 Control</div>
+			<div class="overlay-sub">Connect your FNIRSI DPS-150 power supply via USB to get started.</div>
+			<button class="btn btn-accent" style="width:100%;justify-content:center;height:42px;font-size:13px;" @click="connect" :disabled="connecting">
+				<span v-if="connecting">Connecting…</span>
+				<span v-else>Initialize Connection</span>
+			</button>
+			<div class="overlay-err">{{ connectError }}</div>
 		</div>
-	</body>
+	</div>
+
+	<!-- NUMBER INPUT DIALOG -->
+	<div class="dialog-backdrop" v-if="showNumberInput" @mousedown.self="cancelNumberInput">
+		<div class="dialog-card">
+			<div class="dialog-header">
+				<span class="dialog-title">{{ numberInput.title }}</span>
+				<button class="dialog-close" @click="cancelNumberInput">✕</button>
+			</div>
+			<div class="dialog-desc" v-if="numberInput.description">{{ numberInput.description }}</div>
+			<div class="dialog-display">
+				<span class="dialog-display-val" :class="{ placeholder: !numberInput.input }">
+					{{ numberInput.input ? formatNumberForInput(numberInput.input) : formatNumberForInput(numberInput.prev) }}
+				</span>
+				<span class="dialog-display-unit">{{ numberInput.unit }}</span>
+			</div>
+			<div class="numpad">
+				<button class="numpad-btn" @click="numpadChar('7')">7</button>
+				<button class="numpad-btn" @click="numpadChar('8')">8</button>
+				<button class="numpad-btn" @click="numpadChar('9')">9</button>
+				<button class="numpad-btn unit" @click="numpadChar(numberInput.units[0])" v-if="numberInput.units[0]">{{ numberInput.units[0] }}</button>
+				<button class="numpad-btn empty" v-else></button>
+
+				<button class="numpad-btn" @click="numpadChar('4')">4</button>
+				<button class="numpad-btn" @click="numpadChar('5')">5</button>
+				<button class="numpad-btn" @click="numpadChar('6')">6</button>
+				<button class="numpad-btn unit" @click="numpadChar(numberInput.units[1])" v-if="numberInput.units[1]">{{ numberInput.units[1] }}</button>
+				<button class="numpad-btn empty" v-else></button>
+
+				<button class="numpad-btn" @click="numpadChar('1')">1</button>
+				<button class="numpad-btn" @click="numpadChar('2')">2</button>
+				<button class="numpad-btn" @click="numpadChar('3')">3</button>
+				<button class="numpad-btn unit" @click="numpadChar(numberInput.units[2])" v-if="numberInput.units[2]">{{ numberInput.units[2] }}</button>
+				<button class="numpad-btn empty" v-else></button>
+
+				<button class="numpad-btn" @click="numpadChar('0')">0</button>
+				<button class="numpad-btn" @click="numpadChar('.')">.</button>
+				<button class="numpad-btn del" @click="numpadChar('⌫')">⌫</button>
+				<button class="numpad-btn unit" @click="numpadChar(numberInput.units[3])" v-if="numberInput.units[3]">{{ numberInput.units[3] }}</button>
+				<button class="numpad-btn empty" v-else></button>
+			</div>
+		</div>
+	</div>
+
+	<!-- NOTIFICATION -->
+	<div class="notif" :class="notif.type" v-if="notif.show">{{ notif.msg }}</div>
+
+	<!-- TOPBAR -->
+	<div class="topbar">
+		<span class="topbar-logo">DPS-150</span>
+		<div class="topbar-sep"></div>
+		<div class="topbar-info" v-if="port">
+			<span>{{ device.modelName || '—' }}</span>
+			<span style="color:var(--border-bright)">·</span>
+			<span>FW {{ device.firmwareVersion || '—' }}</span>
+			<span style="color:var(--border-bright)">·</span>
+			<span>HW {{ device.hardwareVersion || '—' }}</span>
+		</div>
+		<div class="topbar-spacer"></div>
+		<div class="topbar-actions">
+			<span class="topbar-chip" :class="tempClass">
+				{{ device.temperature.toFixed(0) }}°C
+			</span>
+			<span class="topbar-chip" :class="inputClass">
+				IN {{ fmtV(device.inputVoltage) }}V
+			</span>
+			<button class="btn btn-accent" @click="connect" v-if="!port">
+				<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
+				Connect
+			</button>
+			<button class="btn btn-ghost" @click="disconnect" v-else>
+				<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
+				Disconnect
+			</button>
+		</div>
+	</div>
+
+	<!-- MAIN LAYOUT -->
+	<div class="layout">
+		<!-- LEFT: METERS -->
+		<div class="panel-left">
+			<div class="meter-output">
+				<div class="meter-status-bar">
+					<div class="status-dot" :class="{ active: device.outputClosed, error: !!device.protectionState }"></div>
+					<span class="status-text">{{ device.outputClosed ? 'OUTPUT ON' : 'OUTPUT OFF' }}</span>
+				</div>
+
+				<div class="meter-row" @click="changeVoltage" title="Click to edit">
+					<div class="meter-row-label v">Voltage</div>
+					<div class="meter-value v" :class="{ dim: !port }">
+						<span>{{ port ? fmtV(device.outputVoltage) : '—.———' }}</span>
+						<span class="meter-unit">V</span>
+					</div>
+					<div class="meter-set">SET <span>{{ fmtV(device.setVoltage) }}V</span></div>
+				</div>
+
+				<div class="meter-row" @click="changeCurrent" title="Click to edit">
+					<div class="meter-row-label a">Current</div>
+					<div class="meter-value a" :class="{ dim: !port }">
+						<span>{{ port ? fmtA(device.outputCurrent) : '—.———' }}</span>
+						<span class="meter-unit">A</span>
+					</div>
+					<div class="meter-set">SET <span>{{ fmtA(device.setCurrent) }}A</span></div>
+				</div>
+
+				<div class="meter-row" style="cursor:default">
+					<div class="meter-row-label w">Power</div>
+					<div class="meter-value w" :class="{ dim: !port }">
+						<span>{{ port ? fmtW(device.outputPower) : '—.———' }}</span>
+						<span class="meter-unit">W</span>
+					</div>
+				</div>
+
+				<div class="meter-badges">
+					<span class="badge" :class="device.mode === 'CV' ? 'mode-cv' : 'mode-cc'">{{ device.mode }}</span>
+					<span class="badge" :class="device.protectionState ? 'prot-err' : 'prot-ok'">
+						{{ device.protectionState || 'OK' }}
+					</span>
+				</div>
+			</div>
+
+			<!-- OUTPUT TOGGLE -->
+			<div class="panel-section">
+				<button class="output-toggle" :class="device.outputClosed ? 'on' : 'off'" @click="toggleOutput" :disabled="!port">
+					{{ device.outputClosed ? '⏸ Disable Output' : '▶ Enable Output' }}
+				</button>
+			</div>
+
+			<!-- INPUT & METERING STATS -->
+			<div class="panel-section">
+				<div class="panel-section-title">Input & Metering</div>
+				<div class="input-stat mb-2" style="margin-bottom:8px">
+					<div class="input-stat-box">
+						<div class="input-stat-val">{{ fmtV(device.inputVoltage) }}<span style="font-size:10px;color:var(--text-dimmer)">V</span></div>
+						<div class="input-stat-lbl">Input</div>
+					</div>
+					<div class="input-stat-box">
+						<div class="input-stat-val">{{ device.temperature.toFixed(1) }}<span style="font-size:10px;color:var(--text-dimmer)">°C</span></div>
+						<div class="input-stat-lbl">Temp</div>
+					</div>
+				</div>
+				<div class="metering-row">
+					<div class="metering-stat">
+						<div class="metering-stat-val">
+							<span v-if="device.outputCapacity < 1">{{ fmtN(device.outputCapacity * 1000) }}<span style="font-size:10px">mAh</span></span>
+							<span v-else>{{ fmtN(device.outputCapacity) }}<span style="font-size:10px">Ah</span></span>
+						</div>
+						<div class="metering-stat-lbl">Capacity</div>
+					</div>
+					<div class="metering-stat">
+						<div class="metering-stat-val">
+							<span v-if="device.outputEnergy < 1">{{ fmtN(device.outputEnergy * 1000) }}<span style="font-size:10px">mWh</span></span>
+							<span v-else>{{ fmtN(device.outputEnergy) }}<span style="font-size:10px">Wh</span></span>
+						</div>
+						<div class="metering-stat-lbl">Energy</div>
+					</div>
+				</div>
+				<div style="display:flex;gap:6px;margin-top:8px;">
+					<button class="btn btn-green" style="flex:1;justify-content:center" @click="startMetering" :disabled="!port || !device.meteringClosed" v-if="device.meteringClosed">
+						▶ Start Metering
+					</button>
+					<button class="btn btn-ghost" style="flex:1;justify-content:center" @click="stopMetering" :disabled="!port" v-else>
+						⏹ Stop Metering
+					</button>
+					<button class="btn btn-ghost" style="justify-content:center" @click="resetMetering" :disabled="!port" title="Reset metering">↺</button>
+				</div>
+			</div>
+		</div>
+
+		<!-- CENTER: GRAPH -->
+		<div class="panel-center">
+			<div class="graph-area">
+				<div class="graph-container" ref="graphEl"></div>
+			</div>
+			<div class="graph-controls">
+				<div class="graph-legend">
+					<div class="graph-legend-item" :class="{ off: !graphOptions.voltage }" @click="graphOptions.voltage = !graphOptions.voltage">
+						<div class="graph-legend-dot" style="background:var(--volt-color)"></div>
+						<span class="graph-legend-label">Voltage</span>
+					</div>
+					<div class="graph-legend-item" :class="{ off: !graphOptions.current }" @click="graphOptions.current = !graphOptions.current">
+						<div class="graph-legend-dot" style="background:var(--amp-color)"></div>
+						<span class="graph-legend-label">Current</span>
+					</div>
+					<div class="graph-legend-item" :class="{ off: !graphOptions.power }" @click="graphOptions.power = !graphOptions.power">
+						<div class="graph-legend-dot" style="background:var(--watt-color)"></div>
+						<span class="graph-legend-label">Power</span>
+					</div>
+				</div>
+				<div class="graph-duration">
+					<span>Window</span>
+					<select v-model.number="graphOptions.duration">
+						<option value="15">15s</option>
+						<option value="30">30s</option>
+						<option value="60">1m</option>
+						<option value="120">2m</option>
+						<option value="300">5m</option>
+						<option value="600">10m</option>
+					</select>
+				</div>
+			</div>
+		</div>
+
+		<!-- RIGHT: TABS -->
+		<div class="panel-right">
+			<div class="tabs-nav">
+				<button class="tab-btn" :class="{ active: tab === 'memory' }" @click="tab = 'memory'">Memory</button>
+				<button class="tab-btn" :class="{ active: tab === 'protections' }" @click="tab = 'protections'">Protect</button>
+				<button class="tab-btn" :class="{ active: tab === 'program' }" @click="tab = 'program'">Program</button>
+				<button class="tab-btn" :class="{ active: tab === 'history' }" @click="tab = 'history'">Log</button>
+				<button class="tab-btn" :class="{ active: tab === 'settings' }" @click="tab = 'settings'">Settings</button>
+			</div>
+
+			<div class="tab-content">
+				<!-- MEMORY GROUPS -->
+				<template v-if="tab === 'memory'">
+					<div style="font-size:11px;color:var(--text-dimmer);margin-bottom:10px;">Click values to edit. Apply to set output + save to memory slot.</div>
+					<div class="group-row" v-for="group in groups" :key="group.n" :class="{ changed: groupChanged(group) }">
+						<div class="group-num">M{{ group.n }}</div>
+						<div class="group-val v" @click="editGroupVoltage(group)" title="Click to edit">
+							{{ fmtV(groupsInput[group.n].setVoltage ?? group.setVoltage) }}V
+						</div>
+						<div class="group-val a" @click="editGroupCurrent(group)" title="Click to edit">
+							{{ fmtA(groupsInput[group.n].setCurrent ?? group.setCurrent) }}A
+						</div>
+						<div class="group-apply" :class="groupChanged(group) ? 'changed' : 'same'" @click="setGroup(group)" title="Apply">▶</div>
+					</div>
+				</template>
+
+				<!-- PROTECTIONS -->
+				<template v-if="tab === 'protections'">
+					<div class="prot-row">
+						<span class="prot-label">Over Voltage (OVP)</span>
+						<span class="prot-val" @click="changeOVP">{{ fmtV(device.overVoltageProtection) }}V</span>
+					</div>
+					<div class="prot-row">
+						<span class="prot-label">Over Current (OCP)</span>
+						<span class="prot-val" @click="changeOCP">{{ fmtA(device.overCurrentProtection) }}A</span>
+					</div>
+					<div class="prot-row">
+						<span class="prot-label">Over Power (OPP)</span>
+						<span class="prot-val" @click="changeOPP">{{ fmtW(device.overPowerProtection) }}W</span>
+					</div>
+					<div class="prot-row">
+						<span class="prot-label">Over Temperature (OTP)</span>
+						<span class="prot-val" @click="changeOTP">{{ device.overTemperatureProtection.toFixed(0) }}°C</span>
+					</div>
+					<div class="prot-row">
+						<span class="prot-label">Low Voltage (LVP)</span>
+						<span class="prot-val" @click="changeLVP">{{ fmtV(device.lowVoltageProtection) }}V</span>
+					</div>
+					<div class="prot-row">
+						<span class="prot-label">Upper Limit Voltage</span>
+						<span class="prot-val" style="cursor:default">{{ fmtV(device.upperLimitVoltage) }}V</span>
+					</div>
+					<div class="prot-row">
+						<span class="prot-label">Upper Limit Current</span>
+						<span class="prot-val" style="cursor:default">{{ fmtA(device.upperLimitCurrent) }}A</span>
+					</div>
+				</template>
+
+				<!-- PROGRAM -->
+				<template v-if="tab === 'program'">
+					<textarea class="program-editor" v-model="program" rows="9" spellcheck="false"></textarea>
+					<div class="program-bar">
+						<button class="btn btn-green" @click="runProgram" v-if="!programRunning" :disabled="!port" style="flex:1;justify-content:center">▶ Run</button>
+						<button class="btn btn-red" @click="abortProgram" v-else style="flex:1;justify-content:center">⏹ Abort</button>
+						<span class="program-progress" v-if="programRunning">{{ programRemaining }} steps</span>
+						<div class="example-picker">
+							<button class="btn btn-ghost" @click="showExamples = !showExamples">Examples ▾</button>
+							<div class="example-dropdown" v-if="showExamples">
+								<div class="example-item" v-for="ex in programExamples" @click="program = ex.code; showExamples = false">{{ ex.name }}</div>
+							</div>
+						</div>
+					</div>
+					<div class="program-ref">
+						<div class="program-ref-title">Commands</div>
+						<div class="cmd-grid">
+							<div class="cmd-item"><div class="cmd-name">V(v)</div><div class="cmd-desc">Set voltage</div></div>
+							<div class="cmd-item"><div class="cmd-name">V()</div><div class="cmd-desc">Get set voltage</div></div>
+							<div class="cmd-item"><div class="cmd-name">I(i)</div><div class="cmd-desc">Set current</div></div>
+							<div class="cmd-item"><div class="cmd-name">I()</div><div class="cmd-desc">Get set current</div></div>
+							<div class="cmd-item"><div class="cmd-name">ON()</div><div class="cmd-desc">Enable output</div></div>
+							<div class="cmd-item"><div class="cmd-name">OFF()</div><div class="cmd-desc">Disable output</div></div>
+							<div class="cmd-item"><div class="cmd-name">SLEEP(ms)</div><div class="cmd-desc">Wait ms</div></div>
+							<div class="cmd-item"><div class="cmd-name">times(n, f)</div><div class="cmd-desc">Loop n times</div></div>
+						</div>
+					</div>
+				</template>
+
+				<!-- HISTORY LOG -->
+				<template v-if="tab === 'history'">
+					<div class="history-actions">
+						<button class="btn btn-accent" @click="downloadHistory" :disabled="!history.length">⬇ Export CSV</button>
+						<button class="btn btn-red" @click="resetHistory" :disabled="!history.length">✕ Clear</button>
+						<span style="font-size:11px;color:var(--text-dimmer);margin-left:auto">{{ history.length }} entries</span>
+					</div>
+					<table class="history-table">
+						<thead><tr><th>Time</th><th>V</th><th>A</th><th>W</th></tr></thead>
+						<tbody>
+							<tr v-for="h in tableHistory" :key="h.time.getTime()">
+								<td>{{ formatDateTime(h.time) }}</td>
+								<td style="color:var(--volt-color)">{{ fmtV(h.v) }}</td>
+								<td style="color:var(--amp-color)">{{ fmtA(h.i) }}</td>
+								<td style="color:var(--watt-color)">{{ fmtW(h.p) }}</td>
+							</tr>
+						</tbody>
+					</table>
+				</template>
+
+				<!-- SETTINGS -->
+				<template v-if="tab === 'settings'">
+					<div class="setting-row">
+						<span class="setting-label">Display Brightness</span>
+						<span class="setting-val" @click="editBrightness">{{ device.brightness }}<span style="font-size:10px;color:var(--text-dimmer)">/10</span></span>
+					</div>
+					<div class="setting-row">
+						<span class="setting-label">Volume</span>
+						<span class="setting-val" @click="editVolume">{{ device.volume }}<span style="font-size:10px;color:var(--text-dimmer)">/10</span></span>
+					</div>
+					<div class="setting-row" style="border-top: 1px solid var(--border); margin-top: 12px; padding-top: 12px;">
+						<span class="setting-label">Serial API</span>
+						<span style="font-size:11px;font-family:var(--font-mono);color:var(--text-dimmer)">{{ navigator.serial ? 'Available' : 'Unavailable' }}</span>
+					</div>
+				</template>
+			</div>
+		</div>
+	</div>
+</div>
+</body>
 </html>
