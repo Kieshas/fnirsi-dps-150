@@ -19,8 +19,10 @@ export default defineConfig({
               'node_modules/**',
               'tests/**',
               '**/*.config.js',
-              'script.js',
-              'worker.js',
+              'app.js',
+              'chart.js',
+              'demo.js',
+              'program.js',
               'index.html'
             ]
           }

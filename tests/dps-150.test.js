@@ -617,38 +617,39 @@ describe('DPS150', () => {
     });
   });
 
-  describe('ログ出力の検証', () => {
-    it('start()時に適切なログが出力される', async () => {
-      const consoleSpy = vi.spyOn(console, 'log');
-      
-      // start()を非同期で実行（startReaderが待機状態になる）
-      const startPromise = dps.start();
-      
-      // 少し待ってからログを確認
-      await new Promise(resolve => setTimeout(resolve, 10));
-      
-      expect(consoleSpy).toHaveBeenCalledWith('start', mockPort);
-      expect(consoleSpy).toHaveBeenCalledWith('reading...');
-      
-      consoleSpy.mockRestore();
-      
-      // クリーンアップ
-      if (dps.reader) {
-        await dps.reader.cancel();
-      }
+  describe('TX queue (serialized writes)', () => {
+    it('concurrent sendCommand calls are all delivered, in order', async () => {
+      // Previously, concurrent commands raced for the writer lock and were
+      // silently dropped ("button presses not registering"). The TX queue
+      // must deliver every command, in submission order.
+      const fastDps = new DPS150(mockPort, callback, { txGap: 1 });
+      await mockPort.open({ baudRate: 115200 });
+
+      await Promise.all([
+        fastDps.sendCommand(0xf1, 0xb1, 193, 1),
+        fastDps.sendCommand(0xf1, 0xb1, 194, 2),
+        fastDps.sendCommand(0xf1, 0xb1, 219, 3),
+        fastDps.sendCommand(0xf1, 0xa1, 255, 0),
+      ]);
+
+      const written = mockPort.getWrittenData();
+      expect(written).toHaveLength(4);
+      expect(written.map(p => p[2])).toEqual([193, 194, 219, 255]);
     });
 
-    it('stop()時に適切なログが出力される', async () => {
-      const consoleSpy = vi.spyOn(console, 'log');
-      
+    it('a failing write does not break the queue for later commands', async () => {
+      const fastDps = new DPS150(mockPort, callback, { txGap: 1 });
       await mockPort.open({ baudRate: 115200 });
-      dps.reader = { cancel: vi.fn() };
-      
-      await dps.stop();
-      
-      expect(consoleSpy).toHaveBeenCalledWith('stop');
-      
-      consoleSpy.mockRestore();
+
+      // First command targets a broken writer.
+      fastDps._writer = { write: vi.fn().mockRejectedValueOnce(new Error('boom')), releaseLock: vi.fn() };
+      await expect(fastDps.sendCommand(0xf1, 0xb1, 193, 1)).rejects.toThrow('boom');
+
+      // Queue chain must survive; subsequent command goes through.
+      fastDps._writer = null;
+      await fastDps.sendCommand(0xf1, 0xb1, 194, 2);
+      expect(mockPort.getWrittenData()).toHaveLength(1);
+      expect(mockPort.getWrittenData()[0][2]).toBe(194);
     });
   });
 });

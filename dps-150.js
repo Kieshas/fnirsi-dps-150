@@ -1,13 +1,24 @@
-export async function sleep(n) {
-	return new Promise(resolve => setTimeout(resolve, n));
-}
+/**
+ * FNIRSI DPS-150 serial protocol implementation (Web Serial API).
+ *
+ * Packet format (both directions):
+ *   [0]    header      0xf1 (host -> device) or 0xf0 (device -> host)
+ *   [1]    command     0xa1 get, 0xb1 set, 0xb0/0xc0/0xc1 control
+ *   [2]    type        field id
+ *   [3]    length      payload length in bytes
+ *   [4..n] payload
+ *   [n+1]  checksum    (type + length + payload bytes) % 256
+ *
+ * All floats are IEEE-754 single precision, little endian.
+ */
+
+import { sleep } from "./utils.js";
 
 const HEADER_INPUT  = 0xf0;
 const HEADER_OUTPUT = 0xf1;
 const CMD_GET     = 0xa1;
 const CMD_XXX_176 = 0xb0;
 const CMD_SET     = 0xb1;
-const CMD_XXX_192 = 0xc0;
 const CMD_XXX_193 = 0xc1;
 
 export const VOLTAGE_SET = 193;
@@ -31,11 +42,11 @@ export const OPP = 211;
 export const OTP = 212;
 export const LVP = 213;
 
-const METERING_ENABLE = 216;
-const OUTPUT_ENABLE = 219;
-
 export const BRIGHTNESS = 214;
 export const VOLUME = 215;
+
+const METERING_ENABLE = 216;
+const OUTPUT_ENABLE = 219;
 
 const MODEL_NAME = 222;
 const HARDWARE_VERSION = 223;
@@ -44,136 +55,192 @@ const ALL = 255;
 
 const PROTECTION_STATES = ["", "OVP", "OCP", "OPP", "OTP", "LVP", "REP"];
 
+/**
+ * Incremental packet framer. Feed it raw chunks from the serial stream;
+ * it invokes onPacket(type, payload) for every packet with a valid checksum.
+ * Resynchronizes byte-by-byte after corruption, keeps partial packets
+ * across push() calls, and caps its internal buffer so garbage floods
+ * cannot grow memory unboundedly.
+ */
+export class PacketParser {
+	static MAX_BUFFER = 4096;
+
+	constructor(onPacket) {
+		this.onPacket = onPacket;
+		this._buf = new Uint8Array(PacketParser.MAX_BUFFER);
+		this._len = 0;
+	}
+
+	push(chunk) {
+		// Drop oldest bytes if a garbage flood would overflow the buffer.
+		if (this._len + chunk.length > this._buf.length) {
+			const keep = Math.max(0, this._buf.length - chunk.length);
+			this._buf.copyWithin(0, this._len - keep, this._len);
+			this._len = keep;
+		}
+		if (chunk.length > this._buf.length) {
+			chunk = chunk.subarray(chunk.length - this._buf.length);
+		}
+		this._buf.set(chunk, this._len);
+		this._len += chunk.length;
+
+		const b = this._buf;
+		const n = this._len;
+		let i = 0;
+		while (i < n) {
+			if (b[i] !== HEADER_INPUT) { i++; continue; }
+			if (i + 1 >= n) break; // need command byte
+			if (b[i + 1] !== CMD_GET) { i++; continue; }
+			if (i + 4 > n) break; // need type + length bytes
+			const type = b[i + 2];
+			const len = b[i + 3];
+			const end = i + 4 + len + 1; // exclusive, includes checksum
+			if (end > n) break; // incomplete packet, wait for more data
+
+			let sum = type + len;
+			for (let j = 0; j < len; j++) sum += b[i + 4 + j];
+			if ((sum & 0xff) === b[i + 4 + len]) {
+				this.onPacket(type, b.slice(i + 4, i + 4 + len));
+				i = end;
+			} else {
+				i++; // bad checksum: resync from the next byte
+			}
+		}
+		if (i > 0) {
+			b.copyWithin(0, i, n);
+			this._len = n - i;
+		}
+	}
+}
+
 export class DPS150 {
-	constructor(port, callback) {
+	/**
+	 * @param {SerialPort} port
+	 * @param {(data: object) => void} callback receives parsed telemetry
+	 * @param {{ txGap?: number, onDisconnect?: () => void }} [options]
+	 *   txGap: pause after each write in ms (device needs pacing)
+	 *   onDisconnect: called once if the stream dies without stop()
+	 */
+	constructor(port, callback, options = {}) {
 		this.port = port;
 		this.callback = callback;
+		this.txGap = options.txGap ?? 50;
+		this.onDisconnect = options.onDisconnect ?? null;
+		this.reader = null;
+		this._writer = null;
+		this._txQueue = Promise.resolve();
+		this._stopped = false;
+		this._readLoopPromise = null;
+		this._parser = new PacketParser((type, payload) => {
+			try {
+				this.parseData(HEADER_INPUT, CMD_GET, type, payload.length, payload);
+			} catch (e) {
+				console.error("DPS150: failed to parse packet type", type, e);
+			}
+		});
 	}
 
 	async start() {
 		await this.port.open({
 			baudRate: 115200, bufferSize: 1024, dataBits: 8,
-			stopBits: 1, flowControl: 'hardware', parity: 'none'
+			stopBits: 1, flowControl: "hardware", parity: "none",
 		});
-		this.startReader();
+		this._stopped = false;
+		this._readLoopPromise = this.startReader();
 		await this.initCommand();
 	}
 
+	/** Graceful teardown. Safe to call more than once. */
 	async stop() {
-		await this.sendCommand(HEADER_OUTPUT, CMD_XXX_193, 0, 0);
-		await this.reader.cancel();
-		await this.port.close();
+		if (this._stopped) return;
+		this._stopped = true;
+		try { await this.sendCommand(HEADER_OUTPUT, CMD_XXX_193, 0, 0); } catch { /* device may be gone */ }
+		try { await this.reader?.cancel(); } catch { /* already cancelled */ }
+		try { await this._readLoopPromise; } catch { /* logged in loop */ }
+		try { this._writer?.releaseLock(); } catch { /* already released */ }
+		this._writer = null;
+		try { await this.port.close(); } catch { /* already closed */ }
 	}
 
+	/**
+	 * Read loop. Recovers from transient read errors (e.g. buffer overrun)
+	 * by reacquiring a reader; exits on stop() or when the stream ends.
+	 */
 	async startReader() {
-		let buffer = new Uint8Array();
-		while (this.port.readable) {
+		while (!this._stopped && this.port.readable) {
 			const reader = this.port.readable.getReader();
 			this.reader = reader;
+			let streamEnded = false;
 			try {
-				while (true) {
+				for (;;) {
 					const { value, done } = await reader.read();
-					if (done) return;
-
-					// Append incoming bytes to buffer
-					const b = new Uint8Array(buffer.length + value.length);
-					b.set(buffer);
-					b.set(value, buffer.length);
-					buffer = b;
-
-					// Process all complete packets in buffer
-					let i = 0;
-					while (i < buffer.length) {
-						// Find packet header 0xf0 0xa1
-						if (buffer[i] !== 0xf0 || buffer[i + 1] !== 0xa1) {
-							i++;
-							continue;
-						}
-
-						// Need at least header (4 bytes) + checksum (1 byte)
-						if (i + 4 >= buffer.length) break; // wait for more data
-
-						const c1 = buffer[i];
-						const c2 = buffer[i + 1];
-						const c3 = buffer[i + 2];
-						const c4 = buffer[i + 3];
-
-						// Check we have the full payload + checksum
-						if (i + 4 + c4 >= buffer.length) break; // wait for more data
-
-						const c5 = new Uint8Array(buffer.subarray(i + 4, i + 4 + c4));
-						const c6 = buffer[i + 4 + c4];
-
-						// Verify checksum
-						let s6 = c3 + c4;
-						for (let j = 0; j < c4; j++) s6 += c5[j];
-						s6 %= 0x100;
-
-						if (s6 === c6) {
-							this.parseData(c1, c2, c3, c4, c5, c6);
-						}
-
-						// Advance past this packet (valid or not)
-						i += 4 + c4 + 1;
-					}
-
-					// Keep only unprocessed bytes
-					buffer = buffer.slice(i);
-
-					// Prevent buffer from growing unbounded if we get garbage
-					if (buffer.length > 4096) buffer = new Uint8Array();
+					if (done) { streamEnded = true; break; }
+					if (value && value.length) this._parser.push(value);
 				}
-			} catch (error) {
-				console.error('Reader error:', error);
+			} catch (e) {
+				if (!this._stopped) console.warn("DPS150: read error, reacquiring reader:", e);
 			} finally {
 				reader.releaseLock();
+				this.reader = null;
 			}
+			if (streamEnded) break;
+		}
+		if (!this._stopped) {
+			this._stopped = true;
+			try { this.onDisconnect?.(); } catch (e) { console.error(e); }
 		}
 	}
 
 	async initCommand() {
 		await this.sendCommand(HEADER_OUTPUT, CMD_XXX_193, 0, 1);
-		await this.sendCommand(HEADER_OUTPUT, CMD_XXX_176, 0, 5); 
+		await this.sendCommand(HEADER_OUTPUT, CMD_XXX_176, 0, 5);
 		await this.sendCommand(HEADER_OUTPUT, CMD_GET, MODEL_NAME, 0);
 		await this.sendCommand(HEADER_OUTPUT, CMD_GET, HARDWARE_VERSION, 0);
 		await this.sendCommand(HEADER_OUTPUT, CMD_GET, FIRMWARE_VERSION, 0);
 		await this.getAll();
 	}
 
-	async sendCommand(c1, c2, c3, c5) {
-		if (typeof c5 === 'number') c5 = [c5];
-		
+	sendCommand(c1, c2, c3, c5) {
+		if (typeof c5 === "number") c5 = [c5];
 		const c4 = c5.length;
 		let c6 = c3 + c4;
 		for (let i = 0; i < c4; i++) c6 += c5[i];
-		
-		const c = new Uint8Array(c5.length + 5);
+
+		const c = new Uint8Array(c4 + 5);
 		c[0] = c1; c[1] = c2; c[2] = c3; c[3] = c4;
 		for (let i = 0; i < c4; i++) c[4 + i] = c5[i];
-		c[c.length - 1] = c6;
-		
-		await this.sendCommandRaw(c);
+		c[c.length - 1] = c6 & 0xff;
+
+		return this.sendCommandRaw(c);
 	}
 
-	async sendCommandFloat(c1, c2, c3, c5) {
+	sendCommandFloat(c1, c2, c3, value) {
 		const v = new DataView(new ArrayBuffer(4));
-		v.setFloat32(0, c5, true);
-		await this.sendCommand(c1, c2, c3, new Uint8Array(v.buffer));
+		v.setFloat32(0, value, true);
+		return this.sendCommand(c1, c2, c3, new Uint8Array(v.buffer));
 	}
 
-	async sendCommandRaw(command) {
-		const writer = this.port.writable.getWriter();
-		try {
-			await writer.write(command);
-			await sleep(50);
-		} finally {
-			writer.releaseLock();
-		}
+	/**
+	 * All writes are funneled through a serialized queue: concurrent callers
+	 * never contend for the writer lock (the cause of silently dropped
+	 * commands in the previous implementation), and the device gets a txGap
+	 * pause after every packet.
+	 */
+	sendCommandRaw(command) {
+		const task = this._txQueue.then(async () => {
+			if (this._stopped && !this.port.writable) throw new Error("port closed");
+			if (!this._writer) this._writer = this.port.writable.getWriter();
+			await this._writer.write(command);
+			if (this.txGap > 0) await sleep(this.txGap);
+		});
+		// Keep the chain alive even when a task fails.
+		this._txQueue = task.catch(() => {});
+		return task;
 	}
 
 	parseData(c1, c2, c3, c4, c5) {
 		const { callback } = this;
-		const view = new DataView(c5.buffer);
+		const view = new DataView(c5.buffer, c5.byteOffset, c5.byteLength);
 		switch (c3) {
 			case 192: callback({ inputVoltage: view.getFloat32(0, true) }); break;
 			case 195: callback({ outputVoltage: view.getFloat32(0, true), outputCurrent: view.getFloat32(4, true), outputPower: view.getFloat32(8, true) }); break;
@@ -211,11 +278,11 @@ export class DPS150 {
 		}
 	}
 
-	async getAll() { await this.sendCommand(HEADER_OUTPUT, CMD_GET, ALL, 0); }
-	async setFloatValue(type, value) { await this.sendCommandFloat(HEADER_OUTPUT, CMD_SET, type, value); }
-	async setByteValue(type, value) { await this.sendCommand(HEADER_OUTPUT, CMD_SET, type, value); }
-	async enable() { await this.setByteValue(OUTPUT_ENABLE, 1); }
-	async disable() { await this.setByteValue(OUTPUT_ENABLE, 0); }
-	async startMetering() { await this.setByteValue(METERING_ENABLE, 1); }
-	async stopMetering() { await this.setByteValue(METERING_ENABLE, 0); }
+	getAll() { return this.sendCommand(HEADER_OUTPUT, CMD_GET, ALL, 0); }
+	setFloatValue(type, value) { return this.sendCommandFloat(HEADER_OUTPUT, CMD_SET, type, value); }
+	setByteValue(type, value) { return this.sendCommand(HEADER_OUTPUT, CMD_SET, type, value); }
+	enable() { return this.setByteValue(OUTPUT_ENABLE, 1); }
+	disable() { return this.setByteValue(OUTPUT_ENABLE, 0); }
+	startMetering() { return this.setByteValue(METERING_ENABLE, 1); }
+	stopMetering() { return this.setByteValue(METERING_ENABLE, 0); }
 }

@@ -1,65 +1,59 @@
-WebSerial / JavaScript implementation for FNIRSI - DPS-150 
+WebSerial / JavaScript implementation for FNIRSI - DPS-150
 =========================================================
 
 <img src="./docs/demo.png">
 
 [![Demo on YouTube](https://img.youtube.com/vi/_RqsPEhD9YM/0.jpg)](https://www.youtube.com/watch?v=_RqsPEhD9YM )
 
-
-This is a simple implementation of the FNIRSI - DPS-150 protocol in JavaScript. It is intended to be used with the WebSerial API, which is currently only available in Chrome.
+A browser-based control panel for the FNIRSI DPS-150 power supply, built on
+the Web Serial API (Chrome / Edge). Zero runtime dependencies — no frameworks,
+no CDNs, works fully offline.
 
 https://www.fnirsi.com/products/dps-150
 
-## FNIRSI - DPS-150 
+## FNIRSI - DPS-150
 
 The FNIRSI - DPS-150 is a CNC power supply working with USB-PD.
 
 This power supply can be controlled via USB. Officially, however, only software for Windows is provided.
 
+## Features
+
+- Live voltage / current / power meters with CC/CV and protection status
+- Set values via numpad dialog, ±steppers, or mouse wheel over the meters
+- Oscilloscope-style chart (canvas, min/max decimation) with per-trace
+  toggles, adjustable time window, min/avg/max stats, hover readout,
+  pause, and PNG export
+- Full-resolution sample log (preallocated ring buffer, ~7 h at 20 Hz)
+  with CSV export
+- 6 device memory groups (view / edit / apply)
+- Protection settings: OVP, OCP, OPP, OTP, LVP
+- Programmable sequences (JavaScript DSL: `V() I() ON() OFF() SLEEP() times()`)
+  evaluated in a sandboxed worker, abortable mid-run
+- Device settings: display brightness, volume
+- Keyboard shortcuts (Space output toggle, V/C set values, P pause chart)
+- Auto-reconnect to a previously authorized device, including replug
+- Simulator mode (`?demo` or the overlay link) — full UI without hardware
+
 ## Project File Structure
 
-This project consists of the following main files and directories:
+- **dps-150.js** — protocol implementation: packet framing/parsing, checksums,
+  and a serialized TX command queue (concurrent UI actions can never collide
+  on the serial writer).
+- **app.js** — application controller: connection lifecycle, DOM rendering
+  (dirty-checked, rAF-batched), dialogs, tabs, shortcuts, persistence.
+- **chart.js** — canvas strip chart with min/max decimation and three
+  independent axes.
+- **ring-buffer.js** — fixed-capacity typed-array sample store (zero
+  allocation per sample).
+- **program.js** — DSL compilation (sandboxed worker) and abortable runner.
+- **demo.js** — simulated DPS-150 behind the SerialPort interface.
+- **utils.js** — helpers (sleep, sandboxed evaluation, formatting, CSV).
+- **index.html / styles.css** — markup and theme.
 
-- **dps-150.js**  
-  JavaScript implementation of the FNIRSI DPS-150 protocol. Handles serial communication, command construction, and parsing.
-
-- **index.html**  
-  The main web application interface. Provides the UI for interacting with the power supply via the browser.
-
-- **script.js**  
-  Contains the frontend logic, including device connection, UI state management, and data visualization.
-
-- **worker.js**  
-  Runs as a Web Worker to handle background serial communication and device control, using Comlink for messaging.
-
-This structure separates protocol logic, UI, and background processing for maintainability and clarity.
-
-```mermaid
----
-config:
-  theme: 'base'
-  themeVariables:
-    fontFamily: "Noto Sans"
-    primaryColor: '#073359'
-    primaryTextColor: '#fff'
-    primaryBorderColor: '#333'
-    lineColor: '#333'
-    secondaryColor: '#006100'
-    textColor: '#333'
----
-sequenceDiagram
-    actor User as User
-    participant Frontend as Frontend (script.js)
-    participant Worker as Worker (worker.js)
-    participant Device as Device (DPS-150)
-
-    User->>Frontend: UI operation (connect/get/set)
-    Frontend->>Worker: Send command via Comlink
-    Worker->>Device: Send command via Serial
-    Device-->>Worker: Response data (Serial)
-    Worker-->>Frontend: Response data via Comlink
-    Frontend-->>User: Update UI / Show data
-```
+Everything runs on the main thread: serial I/O is asynchronous stream reading,
+and all rendering is decimated + rAF-throttled, so no worker plumbing is
+needed. The only workers are throwaway sandboxes for program evaluation.
 
 ## Getting Started
 
@@ -69,7 +63,16 @@ To run this project locally, simply start a static file server in the project ro
 npx serve .
 ```
 
-Then open the displayed local URL in Google Chrome.
+Then open the displayed local URL in Google Chrome. Without a device attached,
+append `?demo` to try the simulator.
+
+## Tests
+
+```sh
+npm test              # all projects
+npm run test:node     # protocol / parser / ring buffer (no browser needed)
+npm run test:browser  # sandbox evaluation tests (needs `npx playwright install chromium`)
+```
 
 ## Protocol
 
